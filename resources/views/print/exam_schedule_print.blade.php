@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ku" dir="rtl" @if($isWord) xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40" @endif>
+<html lang="{{ $isWord ? 'AR-IQ' : 'ku' }}" dir="rtl" @if($isWord) xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40" @endif>
 <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
@@ -35,9 +35,9 @@
         @page WordSection1 {
             size: 42.0cm 29.7cm;
             mso-page-orientation: landscape;
-            margin: 0.5cm 0.6cm 0.5cm 0.6cm;
-            mso-header-margin: 0.25cm;
-            mso-footer-margin: 0.25cm;
+            margin: 0.45cm 0.55cm 0.45cm 0.55cm;
+            mso-header-margin: 0.2cm;
+            mso-footer-margin: 0.2cm;
             mso-paper-source: 0;
         }
 
@@ -45,27 +45,51 @@
             page: WordSection1;
         }
 
+        @php
+            $fontPrimary = $isWord ? "'NRT Reg'" : "'NRT'";
+            $fontStack = $isWord ? "'NRT Reg', 'NRT', 'Tahoma', sans-serif" : "'NRT', 'NRT Reg', 'Tahoma', sans-serif";
+        @endphp
+
         * {
             box-sizing: border-box;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-ascii-font-family: 'NRT';
-            mso-hansi-font-family: 'NRT';
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-ascii-font-family: {!! $fontPrimary !!};
+            mso-hansi-font-family: {!! $fontPrimary !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         html, body {
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-ascii-font-family: 'NRT';
-            mso-hansi-font-family: 'NRT';
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-ascii-font-family: {!! $fontPrimary !!};
+            mso-hansi-font-family: {!! $fontPrimary !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
             direction: rtl;
             color: #111827;
             background: #ffffff;
             margin: 0;
             padding: 0;
-            font-size: 13.5pt;
-            line-height: 1.35;
+            font-size: {{ $isWord ? '11.5pt' : '13.5pt' }};
+            line-height: {{ $isWord ? '1.15' : '1.35' }};
         }
+
+        @if($isWord)
+        p.MsoNormal, li.MsoNormal, div.MsoNormal,
+        body, div, p, span, td, th, h1, h2, h3, strong {
+            font-family: 'NRT Reg', 'NRT', 'Tahoma', sans-serif !important;
+            mso-ascii-font-family: 'NRT Reg' !important;
+            mso-hansi-font-family: 'NRT Reg' !important;
+            mso-bidi-font-family: 'NRT Reg' !important;
+            mso-fareast-font-family: 'NRT Reg' !important;
+            margin-top: 0pt;
+            margin-bottom: 0pt;
+            mso-para-margin-top: 0pt;
+            mso-para-margin-bottom: 0pt;
+        }
+        table {
+            mso-table-layout-alt: fixed;
+            mso-padding-alt: 1.5pt 2pt 1.5pt 2pt;
+        }
+        @endif
 
         .page-wrapper {
             width: 100%;
@@ -92,20 +116,20 @@
 
         .doc-header-center h1 {
             margin: 0;
-            font-size: 22pt;
+            font-size: {{ $isWord ? '18pt' : '22pt' }};
             font-weight: bold;
             color: #1e3a5f;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         .doc-header-center h2 {
-            margin: 2px 0 4px 0;
-            font-size: 15pt;
+            margin: {{ $isWord ? '1pt 0 2pt 0' : '2px 0 4px 0' }};
+            font-size: {{ $isWord ? '13pt' : '15pt' }};
             font-weight: bold;
             color: #374151;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         table.exam-table {
@@ -123,28 +147,28 @@
             border: 1pt solid #374151;
             text-align: center;
             vertical-align: middle;
-            padding: 3px 3px;
+            padding: {{ $isWord ? '1.5pt 2pt' : '3px 3px' }};
             word-wrap: break-word;
-            line-height: 1.22;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-ascii-font-family: 'NRT';
-            mso-hansi-font-family: 'NRT';
-            mso-bidi-font-family: 'NRT';
+            line-height: {{ $isWord ? '1.12' : '1.22' }};
+            font-family: {!! $fontStack !!};
+            mso-ascii-font-family: {!! $fontPrimary !!};
+            mso-hansi-font-family: {!! $fontPrimary !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         table.exam-table thead th {
             background-color: #1e3a5f;
             color: #ffffff;
             font-weight: bold;
-            font-size: 13pt;
-            padding: 7px 4px;
+            font-size: {{ $isWord ? '11.5pt' : '13pt' }};
+            padding: {{ $isWord ? '4pt 2pt' : '7px 4px' }};
         }
 
         table.exam-table thead tr.sub-header-row th {
             background-color: #e2e8f0;
             color: #1e293b;
-            font-size: 12pt;
-            padding: 5px 4px;
+            font-size: {{ $isWord ? '10.5pt' : '12pt' }};
+            padding: {{ $isWord ? '3pt 2pt' : '5px 4px' }};
         }
 
         table.exam-table tbody tr {
@@ -216,8 +240,8 @@
             vertical-align: top;
             padding: 7px 12px;
             border-radius: 6px;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         .notes-box {
@@ -325,9 +349,12 @@
         $notesBlockLines = max($nonEmptyNotesCount, $nonEmptyTimeLines);
         $reservedNotesMm = $notesBlockLines > 0 ? min(54, max(24, $notesBlockLines * 7 + 12)) : 0;
         $reservedHeaderMm = $hasSubHeader ? 46 : 38;
-        $availableBodyMm = max(120, 276 - $reservedHeaderMm - $reservedNotesMm);
-        $examRowHeightMm = max(9, min(20, (int) floor($availableBodyMm / $rowCount)));
-        $examCellFontPt = count($columns) <= 9 ? 12.5 : (count($columns) <= 12 ? 11.5 : 10.5);
+        $totalPageMm = $isWord ? 242 : 276;
+        $availableBodyMm = max(105, $totalPageMm - $reservedHeaderMm - $reservedNotesMm);
+        $examRowHeightMm = max(8, min($isWord ? 15 : 20, (int) floor($availableBodyMm / $rowCount)));
+        $examCellFontPt = $isWord
+            ? (count($columns) <= 9 ? 11 : (count($columns) <= 12 ? 10 : 9.5))
+            : (count($columns) <= 9 ? 12.5 : (count($columns) <= 12 ? 11.5 : 10.5));
     @endphp
 
     <div id="print-root" class="WordSection1 page-wrapper">
@@ -355,10 +382,10 @@
             </tr>
         </table>
 
-        <table class="exam-table" dir="rtl" border="1" cellspacing="0" cellpadding="3">
+        <table class="exam-table" dir="rtl" border="1" cellspacing="0" cellpadding="{{ $isWord ? '0' : '3' }}">
             <thead>
                 <tr>
-                    <th @if($hasSubHeader) rowspan="2" @endif style="width: 120px;">ڕۆژ و بەروار</th>
+                    <th @if($hasSubHeader) rowspan="2" @endif style="width: {{ $isWord ? '9%' : '120px' }};">ڕۆژ و بەروار</th>
                     @foreach($groups as $group)
                         @php
                             $gStyle = '';

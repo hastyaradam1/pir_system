@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\ExamSchedule;
 use App\Services\ExamScheduleGeneratorService;
+use App\Services\ExamWordExportService;
 use App\Services\ProctoringScheduleGeneratorService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -13,7 +14,8 @@ class ExamScheduleController extends Controller
 {
     public function __construct(
         protected ExamScheduleGeneratorService $generator,
-        protected ProctoringScheduleGeneratorService $proctoringGenerator
+        protected ProctoringScheduleGeneratorService $proctoringGenerator,
+        protected ExamWordExportService $wordExporter
     ) {}
 
     public function index()
@@ -157,19 +159,8 @@ class ExamScheduleController extends Controller
 
     public function exportWord(ExamSchedule $examSchedule)
     {
-        $html = view('print.exam_schedule_print', [
-            'schedule' => $examSchedule,
-            'data' => $examSchedule->schedule_data ?? [],
-            'isWord' => true,
-        ])->render();
-
-        $filename = 'exam-schedule-' . $examSchedule->id . '.doc';
-
-        return response($html, 200, [
-            'Content-Type' => 'application/msword; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-            'Cache-Control' => 'no-cache, must-revalidate',
-        ]);
+        $binary = $this->wordExporter->exportScheduleDocx($examSchedule);
+        return $this->docxResponse($binary, 'exam-schedule-' . $examSchedule->id . '.docx');
     }
 
     public function generateProctoring(Request $request)
@@ -210,22 +201,8 @@ class ExamScheduleController extends Controller
 
     public function exportProctoringWord(ExamSchedule $examSchedule)
     {
-        $data = $examSchedule->schedule_data ?? [];
-        $proctoring = $data['proctoring'] ?? null;
-
-        $html = view('print.exam_proctoring_print', [
-            'schedule' => $examSchedule,
-            'proctoring' => $proctoring ?? ['tables' => [], 'notes' => []],
-            'isWord' => true,
-        ])->render();
-
-        $filename = 'exam-proctoring-' . $examSchedule->id . '.doc';
-
-        return response($html, 200, [
-            'Content-Type' => 'application/msword; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-            'Cache-Control' => 'no-cache, must-revalidate',
-        ]);
+        $binary = $this->wordExporter->exportProctoringDocx($examSchedule);
+        return $this->docxResponse($binary, 'exam-proctoring-' . $examSchedule->id . '.docx');
     }
 
     public function printBookletLog(Request $request, ExamSchedule $examSchedule)
@@ -251,20 +228,10 @@ class ExamScheduleController extends Controller
             is_string($slotId) && $slotId !== '' ? $slotId : null
         );
 
-        $html = view('print.exam_booklet_log_print', [
-            'schedule' => $examSchedule,
-            'pages' => $pages,
-            'isWord' => true,
-        ])->render();
-
         $suffix = is_string($slotId) && $slotId !== '' ? ('-' . preg_replace('/[^a-zA-Z0-9_-]/', '', $slotId)) : '-all';
-        $filename = 'booklet-log-' . $examSchedule->id . $suffix . '.doc';
+        $binary = $this->wordExporter->exportBookletLogDocx($examSchedule, $pages);
 
-        return response($html, 200, [
-            'Content-Type' => 'application/msword; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-            'Cache-Control' => 'no-cache, must-revalidate',
-        ]);
+        return $this->docxResponse($binary, 'booklet-log-' . $examSchedule->id . $suffix . '.docx');
     }
 
     public function printTeacherBookletLog(ExamSchedule $examSchedule)
@@ -286,19 +253,8 @@ class ExamScheduleController extends Controller
             $examSchedule->schedule_data ?? []
         );
 
-        $html = view('print.exam_teacher_booklet_log_print', [
-            'schedule' => $examSchedule,
-            'pages' => $pages,
-            'isWord' => true,
-        ])->render();
-
-        $filename = 'teacher-booklet-log-' . $examSchedule->id . '.doc';
-
-        return response($html, 200, [
-            'Content-Type' => 'application/msword; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-            'Cache-Control' => 'no-cache, must-revalidate',
-        ]);
+        $binary = $this->wordExporter->exportTeacherBookletLogDocx($examSchedule, $pages);
+        return $this->docxResponse($binary, 'teacher-booklet-log-' . $examSchedule->id . '.docx');
     }
 
     public function printSectorAbsenceLog(Request $request, ExamSchedule $examSchedule)
@@ -324,20 +280,10 @@ class ExamScheduleController extends Controller
             is_string($slotId) && $slotId !== '' ? $slotId : null
         );
 
-        $html = view('print.exam_sector_absence_log_print', [
-            'schedule' => $examSchedule,
-            'pages' => $pages,
-            'isWord' => true,
-        ])->render();
-
         $suffix = is_string($slotId) && $slotId !== '' ? ('-' . preg_replace('/[^a-zA-Z0-9_-]/', '', $slotId)) : '-all';
-        $filename = 'sector-absence-log-' . $examSchedule->id . $suffix . '.doc';
+        $binary = $this->wordExporter->exportSectorAbsenceLogDocx($examSchedule, $pages);
 
-        return response($html, 200, [
-            'Content-Type' => 'application/msword; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
-            'Cache-Control' => 'no-cache, must-revalidate',
-        ]);
+        return $this->docxResponse($binary, 'sector-absence-log-' . $examSchedule->id . $suffix . '.docx');
     }
 
     public function printStudentAbsenceLog(Request $request, ExamSchedule $examSchedule)
@@ -363,18 +309,18 @@ class ExamScheduleController extends Controller
             is_string($slotId) && $slotId !== '' ? $slotId : null
         );
 
-        $html = view('print.exam_student_absence_log_print', [
-            'schedule' => $examSchedule,
-            'pages' => $pages,
-            'isWord' => true,
-        ])->render();
-
         $suffix = is_string($slotId) && $slotId !== '' ? ('-' . preg_replace('/[^a-zA-Z0-9_-]/', '', $slotId)) : '-all';
-        $filename = 'student-absence-log-' . $examSchedule->id . $suffix . '.doc';
+        $binary = $this->wordExporter->exportStudentAbsenceLogDocx($examSchedule, $pages);
 
-        return response($html, 200, [
-            'Content-Type' => 'application/msword; charset=UTF-8',
+        return $this->docxResponse($binary, 'student-absence-log-' . $examSchedule->id . $suffix . '.docx');
+    }
+
+    private function docxResponse(string $binary, string $filename)
+    {
+        return response($binary, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            'Content-Length' => strlen($binary),
             'Cache-Control' => 'no-cache, must-revalidate',
         ]);
     }

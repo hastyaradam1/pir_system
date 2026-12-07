@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ku" dir="rtl" @if($isWord) xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40" @endif>
+<html lang="{{ $isWord ? 'AR-IQ' : 'ku' }}" dir="rtl" @if($isWord) xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40" @endif>
 <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
@@ -35,9 +35,9 @@
         @page WordSection1 {
             size: 42.0cm 29.7cm;
             mso-page-orientation: landscape;
-            margin: 0.6cm 0.7cm 0.6cm 0.7cm;
-            mso-header-margin: 0.3cm;
-            mso-footer-margin: 0.3cm;
+            margin: 0.45cm 0.55cm 0.45cm 0.55cm;
+            mso-header-margin: 0.2cm;
+            mso-footer-margin: 0.2cm;
             mso-paper-source: 0;
         }
 
@@ -45,27 +45,51 @@
             page: WordSection1;
         }
 
+        @php
+            $fontPrimary = $isWord ? "'NRT Reg'" : "'NRT'";
+            $fontStack = $isWord ? "'NRT Reg', 'NRT', 'Tahoma', sans-serif" : "'NRT', 'NRT Reg', 'Tahoma', sans-serif";
+        @endphp
+
         * {
             box-sizing: border-box;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-ascii-font-family: 'NRT';
-            mso-hansi-font-family: 'NRT';
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-ascii-font-family: {!! $fontPrimary !!};
+            mso-hansi-font-family: {!! $fontPrimary !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         html, body {
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-ascii-font-family: 'NRT';
-            mso-hansi-font-family: 'NRT';
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-ascii-font-family: {!! $fontPrimary !!};
+            mso-hansi-font-family: {!! $fontPrimary !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
             direction: rtl;
             color: #111827;
             background: #ffffff;
             margin: 0;
             padding: 0;
-            font-size: 14pt;
-            line-height: 1.35;
+            font-size: {{ $isWord ? '12pt' : '14pt' }};
+            line-height: {{ $isWord ? '1.15' : '1.35' }};
         }
+
+        @if($isWord)
+        p.MsoNormal, li.MsoNormal, div.MsoNormal,
+        body, div, p, span, td, th, h1, h2, h3, strong {
+            font-family: 'NRT Reg', 'NRT', 'Tahoma', sans-serif !important;
+            mso-ascii-font-family: 'NRT Reg' !important;
+            mso-hansi-font-family: 'NRT Reg' !important;
+            mso-bidi-font-family: 'NRT Reg' !important;
+            mso-fareast-font-family: 'NRT Reg' !important;
+            margin-top: 0pt;
+            margin-bottom: 0pt;
+            mso-para-margin-top: 0pt;
+            mso-para-margin-bottom: 0pt;
+        }
+        table {
+            mso-table-layout-alt: fixed;
+            mso-padding-alt: 1.5pt 2pt 1.5pt 2pt;
+        }
+        @endif
 
         .page-wrapper {
             width: 100%;
@@ -110,8 +134,8 @@
             font-size: 24pt;
             font-weight: bold;
             color: #1e3a5f;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         .doc-header-center h2 {
@@ -119,8 +143,8 @@
             font-size: 17pt;
             font-weight: bold;
             color: #1e293b;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         table.proctor-table {
@@ -140,10 +164,10 @@
             vertical-align: middle;
             padding: 6px 4px;
             word-wrap: break-word;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-ascii-font-family: 'NRT';
-            mso-hansi-font-family: 'NRT';
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-ascii-font-family: {!! $fontPrimary !!};
+            mso-hansi-font-family: {!! $fontPrimary !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         table.proctor-table thead th {
@@ -212,8 +236,8 @@
             font-weight: bold;
             color: #1e293b;
             line-height: 1.5;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         .print-actions {
@@ -312,17 +336,22 @@
             $sectorCount = max(1, count($table['sectors'] ?? []));
             $dayCount = max(1, count($table['days'] ?? []));
             $notesCount = count(array_filter($notes, fn ($n) => trim((string) $n) !== ''));
-            $availableBodyMm = $notesCount > 0 ? 182 : 216;
-            $rowHeightMm = max(9, min(26, (int) floor($availableBodyMm / $sectorCount)));
+            $availableBodyMm = $isWord
+                ? ($notesCount > 0 ? 152 : 186)
+                : ($notesCount > 0 ? 182 : 216);
+            $rowHeightMm = max(8, min($isWord ? 18 : 26, (int) floor($availableBodyMm / $sectorCount)));
             $cellFontPt = $sectorCount <= 10 ? 15 : ($sectorCount <= 14 ? 13 : 11.5);
             if ($dayCount > 13) {
                 $cellFontPt = min($cellFontPt, 12.5);
             }
+            if ($isWord) {
+                $cellFontPt = min($cellFontPt, 12.5);
+            }
         @endphp
         @if($isWord && !$loop->first)
-            <p style="margin: 0; padding: 0; font-size: 1pt; line-height: 1pt; page-break-before: always; mso-break-type: page-break;"><br clear="all" style="mso-special-character: line-break; page-break-before: always;" /></p>
+            <p style="margin: 0; padding: 0; font-size: 1pt; line-height: 1pt;"><br clear="all" style="mso-special-character: line-break; page-break-before: always;" /></p>
         @endif
-        <div class="slot-page @if(!$loop->first) slot-page-break @endif">
+        <div class="slot-page @if(!$isWord && !$loop->first) slot-page-break @endif">
             <table class="header-table" dir="rtl">
                 <tr>
                     @if(!$isWord)
@@ -340,10 +369,10 @@
                 </tr>
             </table>
 
-            <table class="proctor-table" dir="rtl" border="1" cellspacing="0" cellpadding="4">
+            <table class="proctor-table" dir="rtl" border="1" cellspacing="0" cellpadding="{{ $isWord ? '0' : '4' }}">
                 <thead>
                     <tr>
-                        <th style="width: 82px;">کەرتەکان</th>
+                        <th style="width: {{ $isWord ? '7%' : '82px' }};">کەرتەکان</th>
                         @foreach($table['days'] ?? [] as $day)
                             <th @if(!empty($table['header_bg'])) style="background-color: {{ $table['header_bg'] }}; color: {{ $table['header_text'] ?? '#111827' }};" @endif>
                                 <span class="day-header-name">{{ $day['day_name'] ?? '' }}</span>

@@ -1,12 +1,14 @@
 <?php
 
 use App\Models\Department;
+use App\Models\ExamSchedule;
 use App\Models\Grade;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Services\ExamScheduleGeneratorService;
+use App\Services\ExamWordExportService;
 use App\Services\ProctoringScheduleGeneratorService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -187,4 +189,103 @@ test('exam schedule index excludes empty grades, grade id 10, teachers without s
         ->not->toContain($emptyGrade->id)
         ->not->toContain($onlyTrashedStudentGrade->id)
         ->not->toContain(10);
+});
+
+test('all six native docx exports produce valid OOXML archives with NRT Reg font', function () {
+    $schedule = new ExamSchedule([
+        'institute_name' => 'پەیمانگەی ڕانیەی ناحکومی',
+        'title' => 'خشتەی تاقیکردنەوەی تیۆری',
+        'start_date' => '2026-12-14',
+        'end_date' => '2026-12-15',
+        'schedule_data' => [
+            'columns' => [
+                ['grade_id' => 1, 'class_name' => '1', 'stage_title' => 'قۆناغی یەکەم', 'department_label' => 'کۆمپیوتەر', 'bg_color' => '#FFFFFF', 'header_bg' => '#1E3A5F', 'header_text' => '#FFFFFF'],
+                ['grade_id' => 2, 'class_name' => '1', 'stage_title' => 'قۆناغی یەکەم', 'department_label' => 'ئاسایشی سایبەری', 'bg_color' => '#FEF9C3', 'header_bg' => '#FDE047', 'header_text' => '#111827'],
+            ],
+            'header_groups' => [
+                'has_sub_header' => true,
+                'groups' => [
+                    [
+                        'title' => 'قۆناغی یەکەم',
+                        'colspan' => 2,
+                        'header_bg' => '#1E3A5F',
+                        'header_text' => '#FFFFFF',
+                        'columns' => [
+                            ['department_label' => 'کۆمپیوتەر', 'header_bg' => '#E2E8F0', 'header_text' => '#1E293B'],
+                            ['department_label' => 'سایبەر', 'header_bg' => '#FDE047', 'header_text' => '#111827'],
+                        ],
+                    ],
+                ],
+            ],
+            'time_groups' => [
+                ['id' => 'slot-0', 'time' => '٣:٠٠', 'bg_color' => '#FEF9C3', 'header_bg' => '#FDE047', 'header_text' => '#111827', 'grade_ids' => [1, 2], 'label' => 'کاتژمێر ٣:٠٠'],
+            ],
+            'rows' => [
+                [
+                    'date' => '2026-12-14',
+                    'day_name' => '٢ شەممە',
+                    'formatted_date' => '١٤/١٢/٢٠٢٦',
+                    'cells' => [
+                        '1' => ['subjects' => [['name' => 'Windows & IT', 'teacher_name' => 'م.محمد']]],
+                        '2' => ['subjects' => [['name' => 'Cyber Safety', 'teacher_name' => 'م.عمر']]],
+                    ],
+                ],
+            ],
+            'notes' => ['تاقیکردنەوە لە کاتی خۆیدا دەستپێدەکات.'],
+            'time_notes' => ['ئامادەبوون ١٥ خولەک پێش کات'],
+            'proctoring' => [
+                'sector_names' => ['1' => 'کەرتی ١'],
+                'notes' => ['تێبینی چاودێری'],
+                'tables' => [
+                    [
+                        'slot_id' => 'slot-0',
+                        'time' => '٣:٠٠',
+                        'title' => 'خشتەی چاودێری کاتژمێر ( ٣:٠٠ )',
+                        'header_bg' => '#FDE047',
+                        'header_text' => '#111827',
+                        'days' => [['date' => '2026-12-14', 'day_name' => '٢ شەممە', 'formatted_date' => '١٤-١٢-٢٠٢٦']],
+                        'sectors' => [['number' => 1, 'label' => '١']],
+                        'grid' => ['1' => ['2026-12-14' => [['teacher_id' => 1, 'name' => 'م.محمد احمد']]]],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $proctoringService = app(ProctoringScheduleGeneratorService::class);
+    $exporter = app(ExamWordExportService::class);
+
+    $bookletPages = $proctoringService->buildBookletLogs($schedule->schedule_data);
+    $teacherPages = $proctoringService->buildTeacherBookletLogs($schedule->schedule_data);
+    $sectorPages = $proctoringService->buildSectorAbsenceLogs($schedule->schedule_data);
+
+    $binaries = [
+        'schedule' => $exporter->exportScheduleDocx($schedule),
+        'proctoring' => $exporter->exportProctoringDocx($schedule),
+        'booklet' => $exporter->exportBookletLogDocx($schedule, $bookletPages),
+        'teacher' => $exporter->exportTeacherBookletLogDocx($schedule, $teacherPages),
+        'sector' => $exporter->exportSectorAbsenceLogDocx($schedule, $sectorPages),
+        'student' => $exporter->exportStudentAbsenceLogDocx($schedule, $bookletPages),
+    ];
+
+    foreach ($binaries as $name => $binary) {
+        $tmp = tempnam(sys_get_temp_dir(), 'test_docx_');
+        file_put_contents($tmp, $binary);
+
+        $zip = new ZipArchive();
+        expect($zip->open($tmp))->toBeTrue("Failed opening $name docx");
+
+        foreach (['[Content_Types].xml', '_rels/.rels', 'word/document.xml', 'word/styles.xml', 'word/settings.xml', 'word/_rels/document.xml.rels'] as $part) {
+            $xml = $zip->getFromName($part);
+            expect($xml)->not->toBeFalse("Missing $part in $name docx");
+            $dom = new DOMDocument();
+            expect($dom->loadXML($xml))->toBeTrue("Invalid XML in $part of $name docx");
+        }
+
+        expect($zip->getFromName('word/styles.xml'))->toContain('NRT Reg');
+        expect($zip->getFromName('word/document.xml'))->toContain('NRT Reg');
+
+        $zip->close();
+        @unlink($tmp);
+    }
 });

@@ -21,6 +21,28 @@ class RoomAllocationController extends Controller
         return ExamRoom::withoutGlobalScope(DepartmentScope::class);
     }
 
+    private function normalizeDigitsForSorting(?string $value): string
+    {
+        return strtr((string) $value, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+        ]);
+    }
+
+    private function sortRoomsNaturally($rooms)
+    {
+        return $rooms->sort(function ($a, $b) {
+            $comparison = strnatcasecmp(
+                $this->normalizeDigitsForSorting($a->name),
+                $this->normalizeDigitsForSorting($b->name)
+            );
+
+            return $comparison !== 0 ? $comparison : ($a->id <=> $b->id);
+        })->values();
+    }
+
     private function assignmentsQuery()
     {
         return StudentRoomAssignment::withoutGlobalScope(DepartmentScope::class);
@@ -127,10 +149,11 @@ class RoomAllocationController extends Controller
 
     public function index()
     {
-        $rooms = $this->roomsQuery()
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get();
+        $rooms = $this->sortRoomsNaturally(
+            $this->roomsQuery()
+                ->where('is_active', true)
+                ->get()
+        );
 
         $grades = $this->gradesWithStudentsQuery()->get();
 
@@ -143,7 +166,9 @@ class RoomAllocationController extends Controller
 
     public function show()
     {
-        $rooms = $this->roomsQuery()->where('is_active', true)->get();
+        $rooms = $this->sortRoomsNaturally(
+            $this->roomsQuery()->where('is_active', true)->get()
+        );
         $allAssignments = $this->loadAssignmentsWithStudents();
         $roomsData = $this->buildRoomsData($rooms, $allAssignments->groupBy('exam_room_id'), true);
 
@@ -203,9 +228,11 @@ class RoomAllocationController extends Controller
         ]);
 
         try {
-            $rooms = $request->room_ids 
-                ? $this->roomsQuery()->whereIn('id', $request->room_ids)->where('is_active', true)->orderBy('name')->get()
-                : $this->roomsQuery()->where('is_active', true)->orderBy('name')->get();
+            $rooms = $this->sortRoomsNaturally(
+                $request->room_ids
+                    ? $this->roomsQuery()->whereIn('id', $request->room_ids)->where('is_active', true)->get()
+                    : $this->roomsQuery()->where('is_active', true)->get()
+            );
             
             if ($rooms->isEmpty()) {
                 throw new \Exception('No rooms available');
@@ -450,7 +477,9 @@ class RoomAllocationController extends Controller
 
     public function print()
     {
-        $rooms = $this->roomsQuery()->where('is_active', true)->get();
+        $rooms = $this->sortRoomsNaturally(
+            $this->roomsQuery()->where('is_active', true)->get()
+        );
         $assignmentsByRoom = $this->loadAssignmentsWithStudents()->groupBy('exam_room_id');
         $roomsData = $this->buildRoomsData($rooms, $assignmentsByRoom, false);
 

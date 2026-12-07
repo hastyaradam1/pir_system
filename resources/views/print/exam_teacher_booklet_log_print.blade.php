@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ku" dir="rtl" @if($isWord) xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40" @endif>
+<html lang="{{ $isWord ? 'AR-IQ' : 'ku' }}" dir="rtl" @if($isWord) xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40" @endif>
 <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
@@ -35,9 +35,9 @@
         @page WordSection1 {
             size: 29.7cm 21.0cm;
             mso-page-orientation: landscape;
-            margin: 0.7cm 0.8cm 0.7cm 0.8cm;
-            mso-header-margin: 0.25cm;
-            mso-footer-margin: 0.25cm;
+            margin: 0.5cm 0.6cm 0.5cm 0.6cm;
+            mso-header-margin: 0.2cm;
+            mso-footer-margin: 0.2cm;
             mso-paper-source: 0;
         }
 
@@ -45,27 +45,51 @@
             page: WordSection1;
         }
 
+        @php
+            $fontPrimary = $isWord ? "'NRT Reg'" : "'NRT'";
+            $fontStack = $isWord ? "'NRT Reg', 'NRT', 'Tahoma', sans-serif" : "'NRT', 'NRT Reg', 'Tahoma', sans-serif";
+        @endphp
+
         * {
             box-sizing: border-box;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-ascii-font-family: 'NRT';
-            mso-hansi-font-family: 'NRT';
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-ascii-font-family: {!! $fontPrimary !!};
+            mso-hansi-font-family: {!! $fontPrimary !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         html, body {
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-ascii-font-family: 'NRT';
-            mso-hansi-font-family: 'NRT';
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-ascii-font-family: {!! $fontPrimary !!};
+            mso-hansi-font-family: {!! $fontPrimary !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
             direction: rtl;
             color: #111827;
             background: #ffffff;
             margin: 0;
             padding: 0;
-            font-size: 11.5pt;
-            line-height: 1.35;
+            font-size: {{ $isWord ? '10.5pt' : '11.5pt' }};
+            line-height: {{ $isWord ? '1.15' : '1.35' }};
         }
+
+        @if($isWord)
+        p.MsoNormal, li.MsoNormal, div.MsoNormal,
+        body, div, p, span, td, th, h1, h2, h3, strong {
+            font-family: 'NRT Reg', 'NRT', 'Tahoma', sans-serif !important;
+            mso-ascii-font-family: 'NRT Reg' !important;
+            mso-hansi-font-family: 'NRT Reg' !important;
+            mso-bidi-font-family: 'NRT Reg' !important;
+            mso-fareast-font-family: 'NRT Reg' !important;
+            margin-top: 0pt;
+            margin-bottom: 0pt;
+            mso-para-margin-top: 0pt;
+            mso-para-margin-bottom: 0pt;
+        }
+        table {
+            mso-table-layout-alt: fixed;
+            mso-padding-alt: 1.5pt 2pt 1.5pt 2pt;
+        }
+        @endif
 
         .page-wrapper {
             width: 100%;
@@ -115,8 +139,8 @@
             font-size: 17pt;
             font-weight: bold;
             color: #1e3a5f;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         .doc-header-center h2 {
@@ -124,8 +148,8 @@
             font-size: 12pt;
             font-weight: bold;
             color: #475569;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         .doc-header-center h3 {
@@ -133,8 +157,8 @@
             font-size: 14pt;
             font-weight: bold;
             color: #0f172a;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         table.teacher-log-table {
@@ -153,10 +177,10 @@
             vertical-align: middle;
             padding: 5px 4px;
             word-wrap: break-word;
-            font-family: 'NRT', 'NRT Reg', 'Tahoma', sans-serif;
-            mso-ascii-font-family: 'NRT';
-            mso-hansi-font-family: 'NRT';
-            mso-bidi-font-family: 'NRT';
+            font-family: {!! $fontStack !!};
+            mso-ascii-font-family: {!! $fontPrimary !!};
+            mso-hansi-font-family: {!! $fontPrimary !!};
+            mso-bidi-font-family: {!! $fontPrimary !!};
         }
 
         table.teacher-log-table thead th {
@@ -312,13 +336,17 @@
         @php
             $entries = $page['entries'] ?? [];
             $entryCount = max(1, count($entries));
-            $rowHeightMm = max(13, min(24, (int) floor(145 / $entryCount)));
-            $fontPt = $entryCount <= 8 ? 11.5 : ($entryCount <= 11 ? 10.5 : 9.5);
+            $rowHeightMm = $isWord
+                ? max(10, min(18, (int) floor(118 / $entryCount)))
+                : max(13, min(24, (int) floor(145 / $entryCount)));
+            $fontPt = $isWord
+                ? ($entryCount <= 8 ? 10.5 : ($entryCount <= 11 ? 9.5 : 8.5))
+                : ($entryCount <= 8 ? 11.5 : ($entryCount <= 11 ? 10.5 : 9.5));
         @endphp
         @if($isWord && !$loop->first)
-            <p style="margin: 0; padding: 0; font-size: 1pt; line-height: 1pt; page-break-before: always; mso-break-type: page-break;"><br clear="all" style="mso-special-character: line-break; page-break-before: always;" /></p>
+            <p style="margin: 0; padding: 0; font-size: 1pt; line-height: 1pt;"><br clear="all" style="mso-special-character: line-break; page-break-before: always;" /></p>
         @endif
-        <div class="log-page @if(!$loop->first) log-page-break @endif">
+        <div class="log-page @if(!$isWord && !$loop->first) log-page-break @endif">
             <table class="header-table" dir="rtl">
                 <tr>
                     @if(!$isWord)
@@ -337,7 +365,7 @@
                 </tr>
             </table>
 
-            <table class="teacher-log-table" dir="rtl" border="1" cellspacing="0" cellpadding="4">
+            <table class="teacher-log-table" dir="rtl" border="1" cellspacing="0" cellpadding="{{ $isWord ? '0' : '4' }}">
                 <thead>
                     <tr>
                         <th style="width: 11%;">ڕۆژ و بەروار</th>

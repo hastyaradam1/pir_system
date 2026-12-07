@@ -1600,6 +1600,9 @@ const saveSchedule = async () => {
     return
   }
 
+  // Ensure latest proctoring sector names & per-sector grade exclusions are synced as plain objects
+  syncProctoringOverrides()
+
   isSaving.value = true
   const payload = {
     institute_name: instituteName.value,
@@ -1695,10 +1698,8 @@ const loadSchedule = (sched) => {
     committeeTeacherIds.value = (pCfg.committee_teacher_ids || []).filter((id) => validTeacherIds.has(id))
     excludedTeacherIds.value = (pCfg.excluded_teacher_ids || []).filter((id) => validTeacherIds.has(id))
     proctoringNotes.value = pCfg.notes || proctoringData.value.notes || [...(props.defaults.proctoring_notes || [])]
-    proctoringSectorNames.value = proctoringData.value.sector_names ? { ...proctoringData.value.sector_names } : {}
-    proctoringSectorExcludedGrades.value = proctoringData.value.sector_excluded_grades
-      ? JSON.parse(JSON.stringify(proctoringData.value.sector_excluded_grades))
-      : {}
+    proctoringSectorNames.value = normalizeSectorNames(proctoringData.value.sector_names)
+    proctoringSectorExcludedGrades.value = normalizeSectorExcludedGrades(proctoringData.value.sector_excluded_grades)
     proctoringStats.value = proctoringData.value.teacher_summary
       ? { teacher_summary: proctoringData.value.teacher_summary }
       : null
@@ -1878,8 +1879,8 @@ const generateProctoring = async (shuffle = false) => {
 
     proctoringData.value = {
       ...data.proctoring_data,
-      sector_names: { ...proctoringSectorNames.value },
-      sector_excluded_grades: JSON.parse(JSON.stringify(proctoringSectorExcludedGrades.value)),
+      sector_names: normalizeSectorNames(proctoringSectorNames.value),
+      sector_excluded_grades: normalizeSectorExcludedGrades(proctoringSectorExcludedGrades.value),
     }
     proctoringWarnings.value = data.warnings || []
     proctoringStats.value = data.stats || null
@@ -1997,28 +1998,70 @@ const downloadProctoringWord = async () => {
   window.location.href = route('exam-schedule.proctoring.word', activeScheduleId.value)
 }
 
-watch(
-  proctoringSectorNames,
-  (val) => {
-    if (proctoringData.value) {
-      proctoringData.value.sector_names = { ...val }
-      if (scheduleData.value) {
-        scheduleData.value.proctoring = proctoringData.value
+// Always normalize PHP-decoded JSON maps (PHP turns empty `{}` into `[]`, which breaks JS JSON.stringify on string keys!)
+const normalizeSectorNames = (raw) => {
+  const result = {}
+  if (!raw || typeof raw !== 'object') return result
+  if (Array.isArray(raw)) {
+    raw.forEach((v, i) => {
+      if (typeof v === 'string' && v.trim() !== '') {
+        result[String(i)] = v
+      }
+    })
+    return result
+  }
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string' && v.trim() !== '') {
+      result[String(k)] = v
+    }
+  }
+  return result
+}
+
+const normalizeSectorExcludedGrades = (raw) => {
+  const result = {}
+  if (!raw || typeof raw !== 'object') return result
+  const slotEntries = Array.isArray(raw)
+    ? Object.entries(raw)
+    : Object.entries(raw)
+  for (const [slotKey, sectorMap] of slotEntries) {
+    if (!sectorMap || typeof sectorMap !== 'object') continue
+    const cleanSectors = {}
+    for (const [secKey, gradeList] of Object.entries(sectorMap)) {
+      if (!Array.isArray(gradeList)) continue
+      const nums = [...new Set(gradeList.map(Number).filter((n) => !Number.isNaN(n)))]
+      if (nums.length > 0) {
+        cleanSectors[String(secKey)] = nums
       }
     }
+    if (Object.keys(cleanSectors).length > 0) {
+      result[String(slotKey)] = cleanSectors
+    }
+  }
+  return result
+}
+
+const syncProctoringOverrides = () => {
+  if (!proctoringData.value) return
+  proctoringData.value.sector_names = normalizeSectorNames(proctoringSectorNames.value)
+  proctoringData.value.sector_excluded_grades = normalizeSectorExcludedGrades(proctoringSectorExcludedGrades.value)
+  if (scheduleData.value) {
+    scheduleData.value.proctoring = proctoringData.value
+  }
+}
+
+watch(
+  proctoringSectorNames,
+  () => {
+    syncProctoringOverrides()
   },
   { deep: true }
 )
 
 watch(
   proctoringSectorExcludedGrades,
-  (val) => {
-    if (proctoringData.value) {
-      proctoringData.value.sector_excluded_grades = JSON.parse(JSON.stringify(val))
-      if (scheduleData.value) {
-        scheduleData.value.proctoring = proctoringData.value
-      }
-    }
+  () => {
+    syncProctoringOverrides()
   },
   { deep: true }
 )
@@ -2072,8 +2115,9 @@ const activeSectorGradesTable = computed(() => {
 })
 
 const isGradeExcludedFromSector = (slotId, sectorNum, gradeId) => {
-  const list = proctoringSectorExcludedGrades.value?.[slotId]?.[sectorNum] || []
-  return list.includes(Number(gradeId))
+  const list = proctoringSectorExcludedGrades.value?.[String(slotId)]?.[String(sectorNum)]
+  if (!Array.isArray(list)) return false
+  return list.some((id) => Number(id) === Number(gradeId))
 }
 
 const toggleGradeInSector = (slotId, sectorNum, gradeId) => {
@@ -2081,7 +2125,13 @@ const toggleGradeInSector = (slotId, sectorNum, gradeId) => {
   const secKey = String(sectorNum)
   const gId = Number(gradeId)
 
-  if (!proctoringSectorExcludedGrades.value[sKey]) {
+  if (!proctoringSectorExcludedGrades.value || Array.isArray(proctoringSectorExcludedGrades.value)) {
+    proctoringSectorExcludedGrades.value = normalizeSectorExcludedGrades(proctoringSectorExcludedGrades.value)
+  }
+  if (
+    !proctoringSectorExcludedGrades.value[sKey] ||
+    Array.isArray(proctoringSectorExcludedGrades.value[sKey])
+  ) {
     proctoringSectorExcludedGrades.value[sKey] = {}
   }
   if (!Array.isArray(proctoringSectorExcludedGrades.value[sKey][secKey])) {
@@ -2089,9 +2139,15 @@ const toggleGradeInSector = (slotId, sectorNum, gradeId) => {
   }
 
   const list = proctoringSectorExcludedGrades.value[sKey][secKey]
-  const idx = list.indexOf(gId)
+  const idx = list.findIndex((id) => Number(id) === gId)
   if (idx > -1) {
     list.splice(idx, 1)
+    if (list.length === 0) {
+      delete proctoringSectorExcludedGrades.value[sKey][secKey]
+    }
+    if (Object.keys(proctoringSectorExcludedGrades.value[sKey]).length === 0) {
+      delete proctoringSectorExcludedGrades.value[sKey]
+    }
   } else {
     list.push(gId)
   }
@@ -2099,8 +2155,10 @@ const toggleGradeInSector = (slotId, sectorNum, gradeId) => {
 
 const resetSlotSectorGrades = (slotId) => {
   const sKey = String(slotId)
-  if (proctoringSectorExcludedGrades.value[sKey]) {
-    delete proctoringSectorExcludedGrades.value[sKey]
+  if (proctoringSectorExcludedGrades.value && !Array.isArray(proctoringSectorExcludedGrades.value)) {
+    if (proctoringSectorExcludedGrades.value[sKey]) {
+      delete proctoringSectorExcludedGrades.value[sKey]
+    }
   }
 }
 
@@ -2119,13 +2177,7 @@ const openBookletLogPrint = async (slotId = null) => {
     toast.info('سەرەتا خشتەی چاودێری دروست بکە')
     return
   }
-  if (proctoringData.value) {
-    proctoringData.value.sector_names = { ...proctoringSectorNames.value }
-    proctoringData.value.sector_excluded_grades = JSON.parse(JSON.stringify(proctoringSectorExcludedGrades.value))
-    if (scheduleData.value) {
-      scheduleData.value.proctoring = proctoringData.value
-    }
-  }
+  syncProctoringOverrides()
   await saveSchedule()
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
@@ -2137,13 +2189,7 @@ const downloadBookletLogWord = async (slotId = null) => {
     toast.info('سەرەتا خشتەی چاودێری دروست بکە')
     return
   }
-  if (proctoringData.value) {
-    proctoringData.value.sector_names = { ...proctoringSectorNames.value }
-    proctoringData.value.sector_excluded_grades = JSON.parse(JSON.stringify(proctoringSectorExcludedGrades.value))
-    if (scheduleData.value) {
-      scheduleData.value.proctoring = proctoringData.value
-    }
-  }
+  syncProctoringOverrides()
   await saveSchedule()
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
@@ -2175,13 +2221,7 @@ const openSectorAbsenceLogPrint = async (slotId = null) => {
     toast.info('سەرەتا خشتەی چاودێری دروست بکە')
     return
   }
-  if (proctoringData.value) {
-    proctoringData.value.sector_names = { ...proctoringSectorNames.value }
-    proctoringData.value.sector_excluded_grades = JSON.parse(JSON.stringify(proctoringSectorExcludedGrades.value))
-    if (scheduleData.value) {
-      scheduleData.value.proctoring = proctoringData.value
-    }
-  }
+  syncProctoringOverrides()
   await saveSchedule()
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
@@ -2193,13 +2233,7 @@ const downloadSectorAbsenceLogWord = async (slotId = null) => {
     toast.info('سەرەتا خشتەی چاودێری دروست بکە')
     return
   }
-  if (proctoringData.value) {
-    proctoringData.value.sector_names = { ...proctoringSectorNames.value }
-    proctoringData.value.sector_excluded_grades = JSON.parse(JSON.stringify(proctoringSectorExcludedGrades.value))
-    if (scheduleData.value) {
-      scheduleData.value.proctoring = proctoringData.value
-    }
-  }
+  syncProctoringOverrides()
   await saveSchedule()
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
@@ -2211,13 +2245,7 @@ const openStudentAbsenceLogPrint = async (slotId = null) => {
     toast.info('سەرەتا خشتەی چاودێری دروست بکە')
     return
   }
-  if (proctoringData.value) {
-    proctoringData.value.sector_names = { ...proctoringSectorNames.value }
-    proctoringData.value.sector_excluded_grades = JSON.parse(JSON.stringify(proctoringSectorExcludedGrades.value))
-    if (scheduleData.value) {
-      scheduleData.value.proctoring = proctoringData.value
-    }
-  }
+  syncProctoringOverrides()
   await saveSchedule()
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
@@ -2229,13 +2257,7 @@ const downloadStudentAbsenceLogWord = async (slotId = null) => {
     toast.info('سەرەتا خشتەی چاودێری دروست بکە')
     return
   }
-  if (proctoringData.value) {
-    proctoringData.value.sector_names = { ...proctoringSectorNames.value }
-    proctoringData.value.sector_excluded_grades = JSON.parse(JSON.stringify(proctoringSectorExcludedGrades.value))
-    if (scheduleData.value) {
-      scheduleData.value.proctoring = proctoringData.value
-    }
-  }
+  syncProctoringOverrides()
   await saveSchedule()
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
@@ -4274,13 +4296,23 @@ const downloadStudentAbsenceLogWord = async (slotId = null) => {
                     ئەگەر لە کەرتێکدا قۆناغێک یان بەشێک بوونی نەبێت، تەنها یەک کلیک لەسەر ناوەکەی بکە بۆ لابردنی لە تۆماری ئەو کەرتەدا.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  @click="resetSlotSectorGrades(activeSectorGradesTable.slot_id)"
-                  class="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-bold text-slate-700 transition hover:bg-slate-100"
-                >
-                  ↺ گەڕاندنەوەی هەموویان بۆ ئەم کاتە
-                </button>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    :disabled="isSaving"
+                    @click="saveSchedule"
+                    class="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-sm font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    {{ isSaving ? 'پاشەکەوت دەکرێت...' : '💾 پاشەکەوتکردن' }}
+                  </button>
+                  <button
+                    type="button"
+                    @click="resetSlotSectorGrades(activeSectorGradesTable.slot_id)"
+                    class="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-bold text-slate-700 transition hover:bg-slate-100"
+                  >
+                    ↺ گەڕاندنەوەی هەموویان بۆ ئەم کاتە
+                  </button>
+                </div>
               </div>
 
               <!-- Time Slot Tabs inside Sector-Grades Editor -->
