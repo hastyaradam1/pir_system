@@ -803,7 +803,7 @@ class ProctoringScheduleGeneratorService
             $shortSuffix = $this->shortDepartmentSuffix($col);
 
             $subNames = array_values(array_filter(array_map(
-                fn ($s) => trim((string) ($s['name'] ?? '')),
+                fn ($s) => trim((string) preg_replace('/\s+/u', ' ', (string) ($s['name'] ?? ''))),
                 $cell['subjects']
             )));
             if (empty($subNames)) {
