@@ -1,0 +1,352 @@
+@import 'tailwindcss';
+
+@import 'tw-animate-css';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+@custom-variant dark (&:is(.dark *));
+
+
+@font-face {
+    font-family: 'NRT';
+    src: url('/fonts/nrt.ttf') format('truetype');
+    font-display: swap;
+}
+
+body {
+    font-family: 'NRT', sans-serif !important;
+}
+.Toastify__toast {
+    font-family: 'NRT', sans-serif !important;
+    direction: rtl;
+    text-align: right;
+}
+.Toastify__toast-container {
+    width: auto !important;
+    max-width: 500px !important; /* limits maximum width */
+}
+
+
+
+@theme inline {
+    --font-sans: Instrument Sans, ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+
+    --radius-lg: var(--radius);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-sm: calc(var(--radius) - 4px);
+
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+
+    --color-destructive: var(--destructive);
+    --color-destructive-foreground: var(--destructive-foreground);
+
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-ring: var(--ring);
+
+    --color-chart-1: var(--chart-1);
+    --color-chart-2: var(--chart-2);
+    --color-chart-3: var(--chart-3);
+    --color-chart-4: var(--chart-4);
+    --color-chart-5: var(--chart-5);
+
+    --color-sidebar: var(--sidebar-background);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-ring: var(--sidebar-ring);
+}
+
+/*
+  The default border color has changed to `currentColor` in Tailwind CSS v4,
+  so we've added these compatibility styles to make sure everything still
+  looks the same as it did with Tailwind CSS v3.
+
+  If we ever want to remove these styles, we need to add an explicit border
+  color utility to any element that depends on these defaults.
+*/
+@layer base {
+      body, html {
+        font-family: 'NRT', sans-serif;
+    }
+    *,
+    ::after,
+    ::before,
+    ::backdrop,
+    ::file-selector-button {
+        border-color: var(--color-gray-200, currentColor);
+    }
+
+}
+
+@layer utilities {
+    body,
+    html {
+        --font-sans:
+            'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+    }
+}
+
+:root {
+    --font-sans: 'NRT', ui-sans-serif, system-ui, sans-serif;
+    --background: hsl(0 0% 100%);
+    --foreground: hsl(0 0% 3.9%);
+    --card: hsl(0 0% 100%);
+    --card-foreground: hsl(0 0% 3.9%);
+    --popover: hsl(0 0% 100%);
+    --popover-foreground: hsl(0 0% 3.9%);
+    --primary: hsl(0 0% 9%);
+    --primary-foreground: hsl(0 0% 98%);
+    --secondary: hsl(0 0% 92.1%);
+    --secondary-foreground: hsl(0 0% 9%);
+    --muted: hsl(0 0% 96.1%);
+    --muted-foreground: hsl(0 0% 45.1%);
+    --accent: hsl(0 0% 96.1%);
+    --accent-foreground: hsl(0 0% 9%);
+    --destructive: hsl(0 84.2% 60.2%);
+    --destructive-foreground: hsl(0 0% 98%);
+    --border: hsl(0 0% 92.8%);
+    --input: hsl(0 0% 89.8%);
+    --ring: hsl(0 0% 3.9%);
+    --chart-1: hsl(12 76% 61%);
+    --chart-2: hsl(173 58% 39%);
+    --chart-3: hsl(197 37% 24%);
+    --chart-4: hsl(43 74% 66%);
+    --chart-5: hsl(27 87% 67%);
+    --radius: 0.5rem;
+    --sidebar-background: hsl(0 0% 98%);
+    --sidebar-foreground: hsl(240 5.3% 26.1%);
+    --sidebar-primary: hsl(0 0% 10%);
+    --sidebar-primary-foreground: hsl(0 0% 98%);
+    --sidebar-accent: hsl(0 0% 94%);
+    --sidebar-accent-foreground: hsl(0 0% 30%);
+    --sidebar-border: hsl(0 0% 91%);
+    --sidebar-ring: hsl(217.2 91.2% 59.8%);
+    --sidebar: hsl(0 0% 98%);
+}
+
+
+
+@layer base {
+    * {
+        @apply border-border outline-ring/50;
+    }
+    body {
+        @apply bg-background text-foreground;
+        background-color: #f8fafc; /* Very light slate/white */
+        /* Subtle tech grid */
+        background-image: 
+            linear-gradient(rgba(14, 165, 233, 0.015) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(14, 165, 233, 0.015) 1px, transparent 1px);
+        background-size: 30px 30px;
+        animation: globalCyberGrid 30s linear infinite;
+        position: relative;
+    }
+}
+
+/* Global Tech Background Animations */
+@keyframes globalCyberGrid {
+    0% { background-position: 0px 0px; }
+    100% { background-position: 60px 60px; }
+}
+
+/* Highly Complex White Cyber IT Background Styles */
+.cyber-complex-bg {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: -2;
+    overflow: hidden;
+    background-color: #ffffff;
+    /* Base subtle radial glow */
+    background-image: radial-gradient(circle at 50% 50%, rgba(240, 249, 255, 0.8) 0%, rgba(255, 255, 255, 1) 100%);
+}
+
+/* 3D Perspective Floor Grid */
+.perspective-grid {
+    position: absolute;
+    bottom: -50%;
+    left: -50%;
+    width: 200%;
+    height: 100%;
+    background-image: 
+        linear-gradient(rgba(14, 165, 233, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(14, 165, 233, 0.05) 1px, transparent 1px);
+    background-size: 50px 50px;
+    transform: perspective(600px) rotateX(75deg);
+    animation: gridMove 10s linear infinite;
+    mask-image: linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,0) 80%);
+    -webkit-mask-image: linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,0) 80%);
+}
+
+@keyframes gridMove {
+    0% { transform: perspective(600px) rotateX(75deg) translateY(0); }
+    100% { transform: perspective(600px) rotateX(75deg) translateY(50px); }
+}
+
+/* Falling Data Streams */
+.cyber-stream {
+    position: absolute;
+    top: -10%;
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    font-family: 'Courier New', Courier, monospace;
+    font-weight: bold;
+    font-size: 14px;
+    letter-spacing: 4px;
+    color: rgba(56, 189, 248, 0.1);
+    text-shadow: 0 0 5px rgba(56, 189, 248, 0.2);
+    animation: streamFall linear infinite;
+}
+
+@keyframes streamFall {
+    0% { transform: translateY(0); opacity: 0; }
+    10% { opacity: 1; }
+    90% { opacity: 1; }
+    100% { transform: translateY(110vh); opacity: 0; }
+}
+
+/* Huge Spinning Cyber Circles */
+.cyber-circle {
+    position: absolute;
+    border-radius: 50%;
+    border: 2px dashed rgba(16, 185, 129, 0.05); /* Emerald tint */
+}
+
+.outer-spin {
+    border-width: 4px;
+    border-style: dotted;
+    border-color: rgba(14, 165, 233, 0.03);
+    animation: spinRight 40s linear infinite;
+}
+
+.inner-spin {
+    border-width: 2px;
+    border-style: dashed;
+    border-color: rgba(139, 92, 246, 0.05); /* Purple tint */
+    animation: spinLeft 25s linear infinite;
+}
+
+@keyframes spinRight {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+@keyframes spinLeft {
+    from { transform: rotate(360deg); }
+    to { transform: rotate(0deg); }
+}
+
+/* SVG Circuit Board */
+.circuit-board {
+    position: absolute;
+    inset: 0;
+}
+
+.circuit-line {
+    fill: none;
+    stroke: rgba(14, 165, 233, 0.05);
+    stroke-width: 2;
+    stroke-dasharray: 1000;
+    stroke-dashoffset: 1000;
+    animation: drawCircuit 4s ease-in-out infinite alternate;
+}
+
+.circuit-node {
+    fill: #0ea5e9;
+    filter: drop-shadow(0 0 8px rgba(14, 165, 233, 0.2));
+    opacity: 0;
+    animation: nodePulse 4s ease-in-out infinite alternate;
+}
+
+@keyframes drawCircuit {
+    0% { stroke-dashoffset: 1000; }
+    100% { stroke-dashoffset: 0; }
+}
+
+@keyframes nodePulse {
+    0%, 80% { opacity: 0; transform: scale(0.5); }
+    100% { opacity: 0.2; transform: scale(1.5); }
+}
+
+/* Floating High-Tech Hexagons */
+.tech-hex {
+    position: absolute;
+    width: 60px;
+    height: 69px;
+    clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+    background: rgba(56, 189, 248, 0.03);
+    border: 1px solid rgba(56, 189, 248, 0.05);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: floatHex ease-in-out infinite alternate;
+}
+
+.hex-inner {
+    width: 40px;
+    height: 46px;
+    clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+    background: rgba(14, 165, 233, 0.05);
+    box-shadow: inset 0 0 10px rgba(14, 165, 233, 0.1);
+    animation: pulseInner 2s linear infinite alternate;
+}
+
+@keyframes floatHex {
+    0% { transform: translateY(0) rotate(0deg); }
+    100% { transform: translateY(-30px) rotate(30deg); }
+}
+
+@keyframes pulseInner {
+    0% { opacity: 0.1; transform: scale(0.8); }
+    100% { opacity: 0.4; transform: scale(1.1); }
+}
+
+/* Mouse Trail Effect */
+.mouse-trail-dot {
+    position: fixed;
+    width: 6px;
+    height: 6px;
+    background-color: #0ea5e9; /* Light blue */
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 9999;
+    transform: translate(-50%, -50%);
+    box-shadow: 0 0 8px #0ea5e9;
+    animation: fadeShrink 0.8s ease-out forwards;
+}
+
+@keyframes fadeShrink {
+    0% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
+    100% { transform: translate(-50%, -50%) scale(0); opacity: 0; }
+}
+
+/* Interactive Dots Canvas Background */
+.global-canvas-bg {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: -1; /* Above the white cyber background but behind the app */
+}

@@ -1,0 +1,1191 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Teacher;
+use Illuminate\Support\Collection;
+
+class ProctoringScheduleGeneratorService
+{
+    /**
+     * Load all active teachers with subjects, excluding placeholder accounts.
+     */
+    public function getActiveTeachers(): Collection
+    {
+        return Teacher::with('user:id,name')
+            ->whereHas('subjects', function ($query) {
+                $query->whereNull('subjects.deleted_at');
+            })
+            ->whereHas('user', function ($query) {
+                $query->whereRaw("TRIM(COALESCE(name, '')) != ''")
+                    ->whereRaw('LOWER(TRIM(name)) NOT IN (?, ?)', ['Teacher', 'pcir'])
+                    ->whereRaw("LOWER(TRIM(COALESCE(email, ''))) NOT IN (?, ?)", ['teacher@pcir.info', 'pcir@pcir.info']);
+            })
+            ->withCount([
+                'subjects' => fn ($query) => $query->whereNull('subjects.deleted_at'),
+            ])
+            ->get()
+            ->filter(fn ($t) => $t->user && trim((string) $t->user->name) !== '')
+            ->map(function ($t) {
+                $name = trim($t->user->name);
+                return [
+                    'id' => $t->id,
+                    'name' => $name,
+                    'display_name' => $this->formatTeacherName($name, true),
+                    'subjects_count' => (int) ($t->subjects_count ?? 0),
+                ];
+            })
+            ->sortBy('name', SORT_NATURAL)
+            ->values();
+    }
+
+    /**
+     * Generate fair, conflict-free proctoring schedules for each time slot in the exam schedule.
+     */
+    public function generate(array $options): array
+    {
+        $scheduleData = $options['schedule_data'] ?? [];
+        $rows = $scheduleData['rows'] ?? [];
+        $columns = $scheduleData['columns'] ?? [];
+        $timeGroups = $scheduleData['time_groups'] ?? [];
+
+        if (empty($rows) || empty($columns)) {
+            return [
+                'ok' => false,
+                'message' => 'سەرەتا پێویستە خشتەی تاقیکردنەوەکان دروست بکەیت.',
+                'warnings' => [],
+                'proctoring_data' => null,
+            ];
+        }
+
+        $sectorsCount = max(1, min(40, (int) ($options['sectors_count'] ?? 10)));
+        $proctorsPerSector = max(1, min(3, (int) ($options['proctors_per_sector'] ?? 1)));
+        $addHonorific = (bool) ($options['add_honorific_prefix'] ?? true);
+        $avoidCommittee = (bool) ($options['avoid_committee'] ?? true);
+        $avoidSameDayOtherSlot = (bool) ($options['avoid_same_day_other_slot'] ?? true);
+        $allowOtherSlotOnExamDay = (bool) ($options['allow_proctoring_other_slot_on_exam_day'] ?? true);
+        $useKurdishDigits = (bool) ($options['use_kurdish_digits'] ?? true);
+        $shuffle = (bool) ($options['shuffle'] ?? false);
+
+        $committeeIds = array_map('intval', $options['committee_teacher_ids'] ?? []);
+        $excludedIds = array_map('intval', $options['excluded_teacher_ids'] ?? []);
+        $committeeSet = array_flip($committeeIds);
+        $excludedSet = array_flip($excludedIds);
+
+        // Load all active teachers
+        $allTeachers = $this->getActiveTeachers()->keyBy('id');
+        if ($allTeachers->isEmpty()) {
+            return [
+                'ok' => false,
+                'message' => 'هیچ مامۆستایەک لە سیستەمدا نەدۆزرایەوە.',
+                'warnings' => [],
+                'proctoring_data' => null,
+            ];
+        }
+
+        // Eligible teachers (excluding explicitly excluded teachers)
+        $regularTeachers = [];
+        $committeeTeachers = [];
+        foreach ($allTeachers as $tId => $teacher) {
+            if (isset($excludedSet[$tId])) {
+                continue;
+            }
+            $entry = [
+                'id' => $tId,
+                'name' => $teacher['name'],
+                'display_name' => $this->formatTeacherName($teacher['name'], $addHonorific),
+                'is_committee' => isset($committeeSet[$tId]),
+            ];
+            if ($entry['is_committee']) {
+                $committeeTeachers[$tId] = $entry;
+            } else {
+                $regularTeachers[$tId] = $entry;
+            }
+        }
+
+        if (empty($regularTeachers) && empty($committeeTeachers)) {
+            return [
+                'ok' => false,
+                'message' => 'هیچ مامۆستایەکی بەردەست بۆ چاودێری نەماوەتەوە.',
+                'warnings' => [],
+                'proctoring_data' => null,
+            ];
+        }
+
+        // Build time slots list
+        $slots = [];
+        $validTimeGroups = array_values(array_filter($timeGroups, fn ($tg) => !empty($tg['grade_ids'])));
+
+        if (!empty($validTimeGroups)) {
+            foreach ($validTimeGroups as $idx => $tg) {
+                $timeText = trim((string) ($tg['time'] ?? ''));
+                $displayTime = $timeText !== ''
+                    ? ($useKurdishDigits ? $this->toKurdishDigits($timeText) : $timeText)
+                    : ($useKurdishDigits ? $this->toKurdishDigits((string) ($idx + 1)) : (string) ($idx + 1));
+                $slots[] = [
+                    'slot_id' => (string) ($tg['id'] ?? ('slot-' . $idx)),
+                    'time' => $displayTime,
+                    'title' => "خشتەی چاودێری مامۆستایان کاتژمێر ( {$displayTime} )",
+                    'bg_color' => $tg['bg_color'] ?? '',
+                    'header_bg' => $tg['header_bg'] ?? '',
+                    'header_text' => $tg['header_text'] ?? '',
+                    'grade_ids' => array_map('intval', $tg['grade_ids'] ?? []),
+                ];
+            }
+        } else {
+            $slots[] = [
+                'slot_id' => 'default',
+                'time' => '٣:٠٠',
+                'title' => 'خشتەی چاودێری مامۆستایان',
+                'bg_color' => '',
+                'header_bg' => '',
+                'header_text' => '',
+                'grade_ids' => array_map(fn ($c) => (int) $c['grade_id'], $columns),
+            ];
+        }
+
+        // Track fairness & constraints across all slots and days
+        $totalShifts = [];
+        $slotShifts = [];
+        $lastDayIndex = [];
+        $sectorHistory = []; // teacher_id => [sectorNum => count]
+        $lastSectorOverall = []; // teacher_id => last sector number assigned overall
+        $lastSectorInSlot = []; // slot_id => [teacher_id => last sector number in this slot]
+        $prevDaySectorInSlot = []; // slot_id => [sectorNum => [teacher_id => true]] (immediately preceding active day)
+        $examDaysCount = []; // teacher_id => count of (day, slot) where they have an exam
+        $assignedOnDate = []; // date => [teacher_id => true]
+
+        foreach (array_keys($regularTeachers + $committeeTeachers) as $tId) {
+            $totalShifts[$tId] = 0;
+            $lastDayIndex[$tId] = -99;
+            $sectorHistory[$tId] = [];
+            $lastSectorOverall[$tId] = null;
+            $examDaysCount[$tId] = 0;
+        }
+
+        foreach ($slots as $slot) {
+            $slotShifts[$slot['slot_id']] = [];
+            $lastSectorInSlot[$slot['slot_id']] = [];
+            $prevDaySectorInSlot[$slot['slot_id']] = [];
+            foreach (array_keys($regularTeachers + $committeeTeachers) as $tId) {
+                $slotShifts[$slot['slot_id']][$tId] = 0;
+                $lastSectorInSlot[$slot['slot_id']][$tId] = null;
+            }
+        }
+
+        // Precompute active days & exam owners per (slot, day) and across the entire day
+        $slotActiveDays = [];
+        $slotExamOwners = [];
+        $dayAllExamOwners = [];
+        foreach ($slots as $slot) {
+            $sId = $slot['slot_id'];
+            $slotActiveDays[$sId] = [];
+            $slotExamOwners[$sId] = [];
+
+            foreach ($rows as $dayIdx => $row) {
+                $date = $row['date'];
+                $hasAnyExam = false;
+                $owners = [];
+
+                foreach ($slot['grade_ids'] as $gId) {
+                    $cell = $row['cells'][(string) $gId] ?? null;
+                    if (!$cell || empty($cell['subjects'])) {
+                        continue;
+                    }
+                    $hasAnyExam = true;
+                    foreach ($cell['subjects'] as $sub) {
+                        if (!empty($sub['teacher_id'])) {
+                            $owners[(int) $sub['teacher_id']] = true;
+                        }
+                    }
+                }
+
+                if ($hasAnyExam) {
+                    $dashDate = str_replace('/', '-', (string) ($row['formatted_date'] ?? $date));
+                    $slotActiveDays[$sId][] = [
+                        'day_index' => $dayIdx,
+                        'date' => $date,
+                        'day_name' => $row['day_name'] ?? '',
+                        'formatted_date' => $dashDate,
+                    ];
+                    $slotExamOwners[$sId][$date] = array_keys($owners);
+                    foreach (array_keys($owners) as $ownerId) {
+                        $dayAllExamOwners[$date][$ownerId] = true;
+                        if (isset($examDaysCount[$ownerId])) {
+                            $examDaysCount[$ownerId]++;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Initialize grids per slot
+        $slotGrids = [];
+        foreach ($slots as $slot) {
+            $sId = $slot['slot_id'];
+            $slotGrids[$sId] = [];
+            for ($sec = 1; $sec <= $sectorsCount; $sec++) {
+                $slotGrids[$sId][$sec] = [];
+            }
+        }
+
+        $warnings = [];
+        $committeeUsedCount = 0;
+        $totalCells = 0;
+        $filledCells = 0;
+
+        // Assign day by day across all slots for balanced fairness
+        foreach ($rows as $dayIdx => $row) {
+            $date = $row['date'];
+            $assignedOnDate[$date] = [];
+
+            foreach ($slots as $slot) {
+                $sId = $slot['slot_id'];
+                if (!isset($slotExamOwners[$sId][$date])) {
+                    continue; // No exams in this time slot on this day
+                }
+
+                $ownersSet = array_flip($slotExamOwners[$sId][$date]);
+                $allDayOwnersSet = $dayAllExamOwners[$date] ?? [];
+                $needed = $sectorsCount * $proctorsPerSector;
+                $totalCells += $needed;
+
+                $picked = [];
+                $pickedSet = [];
+
+                // Helper to rank candidates fairly
+                $rankCandidates = function (array $pool) use (
+                    $ownersSet,
+                    $allDayOwnersSet,
+                    $allowOtherSlotOnExamDay,
+                    &$pickedSet,
+                    &$assignedOnDate,
+                    $date,
+                    $avoidSameDayOtherSlot,
+                    &$totalShifts,
+                    &$slotShifts,
+                    $sId,
+                    &$lastDayIndex,
+                    $dayIdx,
+                    $shuffle
+                ): array {
+                    $candidates = [];
+                    foreach ($pool as $tId => $teacher) {
+                        // Hard constraint 1: Never assign a teacher who has their own exam in this slot/day
+                        if (isset($ownersSet[$tId])) {
+                            continue;
+                        }
+                        // Optional constraint: If disallowed, skip teachers who have an exam in ANY other slot on this day
+                        if (!$allowOtherSlotOnExamDay && isset($allDayOwnersSet[$tId])) {
+                            continue;
+                        }
+                        // Hard constraint 2: Never duplicate a teacher in the same slot/day
+                        if (isset($pickedSet[$tId])) {
+                            continue;
+                        }
+
+                        $otherSlotToday = ($avoidSameDayOtherSlot && isset($assignedOnDate[$date][$tId])) ? 1 : 0;
+                        $consecutiveDay = ($lastDayIndex[$tId] === $dayIdx - 1) ? 1 : 0;
+
+                        $candidates[] = [
+                            'teacher' => $teacher,
+                            'other_slot_today' => $otherSlotToday,
+                            'total_shifts' => $totalShifts[$tId] ?? 0,
+                            'slot_shifts' => $slotShifts[$sId][$tId] ?? 0,
+                            'consecutive' => $consecutiveDay,
+                            'rand' => $shuffle ? random_int(1, 100000) : (($tId * 31 + $dayIdx * 17) % 997),
+                        ];
+                    }
+
+                    usort($candidates, function ($a, $b) {
+                        if ($a['other_slot_today'] !== $b['other_slot_today']) {
+                            return $a['other_slot_today'] <=> $b['other_slot_today'];
+                        }
+                        if ($a['total_shifts'] !== $b['total_shifts']) {
+                            return $a['total_shifts'] <=> $b['total_shifts'];
+                        }
+                        if ($a['slot_shifts'] !== $b['slot_shifts']) {
+                            return $a['slot_shifts'] <=> $b['slot_shifts'];
+                        }
+                        if ($a['consecutive'] !== $b['consecutive']) {
+                            return $a['consecutive'] <=> $b['consecutive'];
+                        }
+                        return $a['rand'] <=> $b['rand'];
+                    });
+
+                    return $candidates;
+                };
+
+                // 1. Pick from Regular (non-committee) teachers first
+                $regularPool = $avoidCommittee ? $regularTeachers : ($regularTeachers + $committeeTeachers);
+                $regularCandidates = $rankCandidates($regularPool);
+
+                foreach ($regularCandidates as $cand) {
+                    if (count($picked) >= $needed) {
+                        break;
+                    }
+                    $t = $cand['teacher'];
+                    $picked[] = $t;
+                    $pickedSet[$t['id']] = true;
+                }
+
+                // 2. Fallback to Committee teachers ONLY if there is a shortage
+                if ($avoidCommittee && count($picked) < $needed && !empty($committeeTeachers)) {
+                    $committeeCandidates = $rankCandidates($committeeTeachers);
+                    $committeePickedNames = [];
+
+                    foreach ($committeeCandidates as $cand) {
+                        if (count($picked) >= $needed) {
+                            break;
+                        }
+                        $t = $cand['teacher'];
+                        $picked[] = $t;
+                        $pickedSet[$t['id']] = true;
+                        $committeeUsedCount++;
+                        $committeePickedNames[] = $t['display_name'];
+                    }
+
+                    if (!empty($committeePickedNames)) {
+                        $dashDate = str_replace('/', '-', (string) ($row['formatted_date'] ?? $date));
+                        $warnings[] = "لە ڕۆژی {$row['day_name']} ({$dashDate}) - کاتژمێر {$slot['time']} بەهۆی کەمی مامۆستای بەردەست، لە لیژنەی تاقیکردنەوەکان (" . implode('، ', $committeePickedNames) . ") بۆ چاودێری دانرا.";
+                    }
+                }
+
+                if (count($picked) < $needed) {
+                    $dashDate = str_replace('/', '-', (string) ($row['formatted_date'] ?? $date));
+                    $shortfall = $needed - count($picked);
+                    $warnings[] = "لە ڕۆژی {$row['day_name']} ({$dashDate}) - کاتژمێر {$slot['time']} ژمارەی مامۆستای بەردەست بەشی هەموو کەرتەکانی نەکرد ({$shortfall} شوێن بەتاڵ مایەوە).";
+                }
+
+                // 3. Assign picked teachers to sectors avoiding consecutive same-sector assignments and minimizing repeats
+                $sectorCost = function (int $tId, int $sec) use (
+                    &$prevDaySectorInSlot,
+                    &$lastSectorInSlot,
+                    &$lastSectorOverall,
+                    &$sectorHistory,
+                    $sId,
+                    $dayIdx,
+                    $shuffle
+                ): int {
+                    $cost = 0;
+                    // Highest penalty: same sector on the immediately previous active day of this slot (side-by-side in table)
+                    if (isset($prevDaySectorInSlot[$sId][$sec][$tId])) {
+                        $cost += 10000;
+                    }
+                    // High penalty: same sector as this teacher's previous shift in this slot (even with a gap day)
+                    if (($lastSectorInSlot[$sId][$tId] ?? null) === $sec) {
+                        $cost += 2000;
+                    }
+                    // Medium-high penalty: same sector as this teacher's previous shift overall (across slots)
+                    if (($lastSectorOverall[$tId] ?? null) === $sec) {
+                        $cost += 1000;
+                    }
+                    // General fairness: prefer sectors this teacher has visited fewer times
+                    $cost += ($sectorHistory[$tId][$sec] ?? 0) * 50;
+                    // Mild tie-breaker for variety
+                    $cost += $shuffle ? (($tId * 13 + $sec * 7 + $dayIdx * 3) % 19) : (($tId * 11 + $sec * 5 + $dayIdx) % 17);
+                    return $cost;
+                };
+
+                // Build ordered sector slots
+                $sectorOrder = range(1, $sectorsCount);
+                if ($shuffle) {
+                    shuffle($sectorOrder);
+                } else {
+                    // Rotate starting sector each day so teachers don't drift into identical patterns
+                    $shiftBy = $dayIdx % $sectorsCount;
+                    $sectorOrder = array_merge(array_slice($sectorOrder, $shiftBy), array_slice($sectorOrder, 0, $shiftBy));
+                }
+
+                $assignedBySector = []; // sec => [teacherEntry, ...]
+                for ($sec = 1; $sec <= $sectorsCount; $sec++) {
+                    $assignedBySector[$sec] = [];
+                }
+
+                $remainingPicked = $picked;
+                for ($p = 0; $p < $proctorsPerSector; $p++) {
+                    foreach ($sectorOrder as $sec) {
+                        if (empty($remainingPicked)) {
+                            break 2;
+                        }
+
+                        $bestIdx = 0;
+                        $bestCost = PHP_INT_MAX;
+                        foreach ($remainingPicked as $idx => $t) {
+                            $c = $sectorCost($t['id'], $sec);
+                            if ($c < $bestCost) {
+                                $bestCost = $c;
+                                $bestIdx = $idx;
+                            }
+                        }
+
+                        $chosen = $remainingPicked[$bestIdx];
+                        array_splice($remainingPicked, $bestIdx, 1);
+                        $assignedBySector[$sec][] = $chosen;
+                    }
+                }
+
+                // Local 2-opt swap pass across sectors of this day/slot to eliminate any remaining avoidable consecutive repeats
+                $swapImproved = true;
+                $swapPasses = 0;
+                while ($swapImproved && $swapPasses < 20) {
+                    $swapImproved = false;
+                    $swapPasses++;
+
+                    for ($secA = 1; $secA <= $sectorsCount; $secA++) {
+                        foreach ($assignedBySector[$secA] as $idxA => $tA) {
+                            for ($secB = $secA + 1; $secB <= $sectorsCount; $secB++) {
+                                foreach ($assignedBySector[$secB] as $idxB => $tB) {
+                                    $before = $sectorCost($tA['id'], $secA) + $sectorCost($tB['id'], $secB);
+                                    $after = $sectorCost($tA['id'], $secB) + $sectorCost($tB['id'], $secA);
+                                    if ($after < $before) {
+                                        $assignedBySector[$secA][$idxA] = $tB;
+                                        $assignedBySector[$secB][$idxB] = $tA;
+                                        $tA = $tB;
+                                        $swapImproved = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Commit finalized sector assignments and update tracking state
+                $todaySectorMap = [];
+                for ($sec = 1; $sec <= $sectorsCount; $sec++) {
+                    $cellEntries = [];
+                    $todaySectorMap[$sec] = [];
+
+                    foreach ($assignedBySector[$sec] as $chosen) {
+                        $tId = $chosen['id'];
+                        $totalShifts[$tId] = ($totalShifts[$tId] ?? 0) + 1;
+                        $slotShifts[$sId][$tId] = ($slotShifts[$sId][$tId] ?? 0) + 1;
+                        $lastDayIndex[$tId] = $dayIdx;
+                        $sectorHistory[$tId][$sec] = ($sectorHistory[$tId][$sec] ?? 0) + 1;
+                        $lastSectorOverall[$tId] = $sec;
+                        $lastSectorInSlot[$sId][$tId] = $sec;
+                        $todaySectorMap[$sec][$tId] = true;
+                        $assignedOnDate[$date][$tId] = true;
+                        $filledCells++;
+
+                        $cellEntries[] = [
+                            'teacher_id' => $tId,
+                            'name' => $chosen['display_name'],
+                            'raw_name' => $chosen['name'],
+                            'is_committee' => $chosen['is_committee'],
+                        ];
+                    }
+
+                    $slotGrids[$sId][$sec][$date] = $cellEntries;
+                }
+                $prevDaySectorInSlot[$sId] = $todaySectorMap;
+            }
+        }
+
+        // Build final output tables
+        $tables = [];
+        $sectorsList = [];
+        for ($sec = 1; $sec <= $sectorsCount; $sec++) {
+            $sectorsList[] = [
+                'number' => $sec,
+                'label' => $useKurdishDigits ? $this->toKurdishDigits((string) $sec) : (string) $sec,
+            ];
+        }
+
+        foreach ($slots as $slot) {
+            $sId = $slot['slot_id'];
+            if (empty($slotActiveDays[$sId])) {
+                continue;
+            }
+            $tables[] = [
+                'slot_id' => $sId,
+                'time' => $slot['time'],
+                'title' => $slot['title'],
+                'bg_color' => $slot['bg_color'],
+                'header_bg' => $slot['header_bg'],
+                'header_text' => $slot['header_text'],
+                'days' => $slotActiveDays[$sId],
+                'sectors' => $sectorsList,
+                'grid' => $slotGrids[$sId],
+                'exam_owners_by_day' => $slotExamOwners[$sId],
+            ];
+        }
+
+        // Build fairness summary per teacher
+        $teacherSummary = [];
+        $regularShiftCounts = [];
+
+        foreach ($regularTeachers + $committeeTeachers as $tId => $teacher) {
+            $count = $totalShifts[$tId] ?? 0;
+            if (!$teacher['is_committee']) {
+                $regularShiftCounts[] = $count;
+            }
+            $perSlot = [];
+            foreach ($slots as $slot) {
+                $perSlot[$slot['slot_id']] = $slotShifts[$slot['slot_id']][$tId] ?? 0;
+            }
+            $teacherSummary[] = [
+                'id' => $tId,
+                'name' => $teacher['name'],
+                'display_name' => $teacher['display_name'],
+                'is_committee' => $teacher['is_committee'],
+                'total_shifts' => $count,
+                'exam_days_count' => $examDaysCount[$tId] ?? 0,
+                'per_slot_shifts' => $perSlot,
+            ];
+        }
+
+        usort($teacherSummary, function ($a, $b) {
+            if ($a['is_committee'] !== $b['is_committee']) {
+                return (int) $a['is_committee'] <=> (int) $b['is_committee'];
+            }
+            if ($b['total_shifts'] !== $a['total_shifts']) {
+                return $b['total_shifts'] <=> $a['total_shifts'];
+            }
+            return strcmp($a['name'], $b['name']);
+        });
+
+        $regularMin = !empty($regularShiftCounts) ? min($regularShiftCounts) : 0;
+        $regularMax = !empty($regularShiftCounts) ? max($regularShiftCounts) : 0;
+
+        return [
+            'ok' => true,
+            'message' => empty($warnings)
+                ? 'خشتەی چاودێری مامۆستایان بە دادپەروەری و بێ هیچ بەریەککەوتن و دووبارەبوونەوەیەک دروستکرا.'
+                : 'خشتەی چاودێری دروستکرا، بەڵام چەند تێبینییەک هەیە.',
+            'warnings' => $warnings,
+            'stats' => [
+                'total_cells' => $totalCells,
+                'filled_cells' => $filledCells,
+                'empty_cells' => max(0, $totalCells - $filledCells),
+                'committee_used_count' => $committeeUsedCount,
+                'regular_min_shifts' => $regularMin,
+                'regular_max_shifts' => $regularMax,
+                'teacher_summary' => $teacherSummary,
+            ],
+            'proctoring_data' => [
+                'tables' => $tables,
+                'notes' => $options['notes'] ?? self::defaultNotes(),
+                'config' => [
+                    'sectors_count' => $sectorsCount,
+                    'proctors_per_sector' => $proctorsPerSector,
+                    'add_honorific_prefix' => $addHonorific,
+                    'avoid_committee' => $avoidCommittee,
+                    'avoid_same_day_other_slot' => $avoidSameDayOtherSlot,
+                    'allow_proctoring_other_slot_on_exam_day' => $allowOtherSlotOnExamDay,
+                    'committee_teacher_ids' => $committeeIds,
+                    'excluded_teacher_ids' => $excludedIds,
+                    'notes' => $options['notes'] ?? self::defaultNotes(),
+                ],
+                'teacher_summary' => $teacherSummary,
+            ],
+        ];
+    }
+
+    public function formatTeacherName(string $name, bool $addPrefix = true): string
+    {
+        $trimmed = trim($name);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        // Detect and strip any existing honorific prefix (e.g. م., م , د., د , پ.)
+        $existingPrefix = '';
+        if (preg_match('/^(م\.|د\.|پ\.|م\s+|د\s+)\s*(.+)$/u', $trimmed, $matches)) {
+            $rawPrefix = trim($matches[1]);
+            $existingPrefix = str_ends_with($rawPrefix, '.') ? $rawPrefix : ($rawPrefix . '.');
+            $trimmed = trim($matches[2]);
+        }
+
+        // Keep only the first name
+        $parts = preg_split('/\s+/u', $trimmed, -1, PREG_SPLIT_NO_EMPTY);
+        $firstName = $parts[0] ?? $trimmed;
+
+        if (!$addPrefix) {
+            return $firstName;
+        }
+
+        $prefix = $existingPrefix !== '' ? $existingPrefix : 'م.';
+        return $prefix . $firstName;
+    }
+
+    public function toKurdishDigits(string $text): string
+    {
+        $western = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+        $kurdish = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+        return str_replace($western, $kurdish, $text);
+    }
+
+    public static function defaultNotes(): array
+    {
+        return [
+            'مامۆستای چاودێر (١٥) خولەک پێش دەستپێکردنی تاقیکردنەوە ئامادەبێت.',
+            'بەهیچ شێوەیەک مۆڵەت وەرگرتن نیە.',
+            'کەرت گۆڕینەوە بە بێ پرسی لیژنەی تاقیکردنەوەکان ڕێگە پێدراو نیە.',
+        ];
+    }
+
+    /**
+     * Build printable pages for "تۆماری پێدان و وەرگرتنەوەی دەفتەر لە م.چاودێر"
+     * One page per active exam day per time slot (for all slots or a specific slot).
+     */
+    public function buildBookletLogs(array $scheduleData, ?string $slotIdFilter = null): array
+    {
+        $proctoring = $scheduleData['proctoring'] ?? null;
+        $tables = $proctoring['tables'] ?? [];
+        if (empty($tables)) {
+            return [];
+        }
+
+        $columns = $scheduleData['columns'] ?? [];
+        $rows = $scheduleData['rows'] ?? [];
+        $timeGroups = $scheduleData['time_groups'] ?? [];
+        $sectorNames = $proctoring['sector_names'] ?? [];
+        $sectorExcludedGrades = $proctoring['sector_excluded_grades'] ?? [];
+
+        // Index columns by grade_id
+        $columnsByGrade = [];
+        foreach ($columns as $col) {
+            $columnsByGrade[(int) ($col['grade_id'] ?? 0)] = $col;
+        }
+
+        // Index rows by date
+        $rowsByDate = [];
+        foreach ($rows as $r) {
+            if (!empty($r['date'])) {
+                $rowsByDate[$r['date']] = $r;
+            }
+        }
+
+        // Map slot_id => grade_ids
+        $slotGradeIds = [];
+        foreach ($timeGroups as $idx => $tg) {
+            $sId = (string) ($tg['id'] ?? ('slot-' . $idx));
+            $slotGradeIds[$sId] = array_map('intval', $tg['grade_ids'] ?? []);
+        }
+        $allGradeIds = array_map(fn ($c) => (int) ($c['grade_id'] ?? 0), $columns);
+
+        $pages = [];
+
+        foreach ($tables as $table) {
+            $sId = (string) ($table['slot_id'] ?? 'default');
+            if ($slotIdFilter !== null && $slotIdFilter !== '' && $sId !== $slotIdFilter) {
+                continue;
+            }
+
+            $gradeIds = !empty($slotGradeIds[$sId]) ? $slotGradeIds[$sId] : $allGradeIds;
+            $sectors = $table['sectors'] ?? [];
+            $grid = $table['grid'] ?? [];
+            $slotExcludedMap = $sectorExcludedGrades[$sId] ?? [];
+
+            // Count total grades per stage in this time slot (for accurate stage/dept labels)
+            $slotStageTotals = [];
+            foreach ($gradeIds as $gId) {
+                $rank = $this->inferStageRank($columnsByGrade[$gId] ?? null);
+                $slotStageTotals[$rank] = ($slotStageTotals[$rank] ?? 0) + 1;
+            }
+
+            // Build Kurdish stages summary for headers (e.g. "یەکەم و چوارەم")
+            $stageRanks = array_values(array_filter(array_keys($slotStageTotals), fn ($r) => $r > 0));
+            sort($stageRanks);
+            $stageWords = array_values(array_filter(array_map(fn ($r) => $this->stageRankToKurdishWord((int) $r), $stageRanks)));
+            $stagesSummary = '';
+            $swCount = count($stageWords);
+            if ($swCount === 1) {
+                $stagesSummary = $stageWords[0];
+            } elseif ($swCount === 2) {
+                $stagesSummary = $stageWords[0] . ' و ' . $stageWords[1];
+            } elseif ($swCount > 2) {
+                $lastWord = array_pop($stageWords);
+                $stagesSummary = implode('، ', $stageWords) . ' و ' . $lastWord;
+            }
+
+            foreach ($table['days'] ?? [] as $day) {
+                $date = $day['date'] ?? '';
+                if ($date === '') {
+                    continue;
+                }
+
+                $examRow = $rowsByDate[$date] ?? null;
+                $subjectLines = $this->extractDaySubjectLines($examRow, $gradeIds, $columnsByGrade, $slotStageTotals);
+
+                $sectorRows = [];
+                foreach ($sectors as $sector) {
+                    $secNum = (int) ($sector['number'] ?? 0);
+                    $secLabel = $sector['label'] ?? $this->toKurdishDigits((string) $secNum);
+
+                    $customName = trim((string) ($sectorNames[$secNum] ?? $sectorNames[(string) $secNum] ?? ''));
+                    $sectorDisplayName = $customName !== '' ? $customName : ('کەرتی ' . $secLabel);
+
+                    $entries = $grid[$secNum][$date] ?? $grid[(string) $secNum][$date] ?? [];
+                    $proctorParts = [];
+                    foreach ($entries as $entry) {
+                        $short = $this->formatTeacherName((string) ($entry['name'] ?? ''), true);
+                        if ($short !== '') {
+                            $proctorParts[] = $short;
+                        }
+                    }
+
+                    $excludedForSector = array_map(
+                        'intval',
+                        $slotExcludedMap[$secNum] ?? $slotExcludedMap[(string) $secNum] ?? []
+                    );
+                    if (!empty($excludedForSector)) {
+                        $sectorGradeIds = array_values(array_diff($gradeIds, $excludedForSector));
+                        $sectorSubjectLines = !empty($sectorGradeIds)
+                            ? $this->extractDaySubjectLines($examRow, $sectorGradeIds, $columnsByGrade, $slotStageTotals)
+                            : [['subject' => '—', 'stage' => '—']];
+                    } else {
+                        $sectorSubjectLines = $subjectLines;
+                    }
+
+                    $sectorRows[] = [
+                        'sector_number' => $secNum,
+                        'sector_name' => $sectorDisplayName,
+                        'proctor_name' => implode(' + ', $proctorParts),
+                        'subject_lines' => $sectorSubjectLines,
+                    ];
+                }
+
+                $formattedSlashDate = str_replace('-', ' / ', (string) ($day['formatted_date'] ?? $date));
+                $formattedCompactDate = str_replace('-', '/', (string) ($day['formatted_date'] ?? $date));
+
+                $pages[] = [
+                    'slot_id' => $sId,
+                    'time' => $table['time'] ?? '',
+                    'stages_summary' => $stagesSummary,
+                    'header_bg' => $table['header_bg'] ?? '',
+                    'header_text' => $table['header_text'] ?? '',
+                    'date' => $date,
+                    'day_name' => $day['day_name'] ?? '',
+                    'formatted_date' => $formattedSlashDate,
+                    'formatted_date_compact' => $formattedCompactDate,
+                    'subject_lines' => $subjectLines,
+                    'rows' => $sectorRows,
+                ];
+            }
+        }
+
+        return $pages;
+    }
+
+    /**
+     * Extract clean deduplicated (subject, stage) lines for a given exam day and time slot's grades.
+     * Subject column stays clean (no long department names), while stage column shows short
+     * stage+department tags (e.g. ١, ١سایبەر, ١ژیری, ١کارگێڕی).
+     */
+    private function extractDaySubjectLines(?array $examRow, array $gradeIds, array $columnsByGrade, ?array $slotStageTotals = null): array
+    {
+        if (!$examRow || empty($examRow['cells'])) {
+            return [['subject' => '—', 'stage' => '—']];
+        }
+
+        // Count how many grades in this slot belong to each stage
+        $stageTotalGrades = $slotStageTotals ?? [];
+        if (empty($stageTotalGrades)) {
+            foreach ($gradeIds as $gId) {
+                $col = $columnsByGrade[$gId] ?? null;
+                $rank = $this->inferStageRank($col);
+                $stageTotalGrades[$rank] = ($stageTotalGrades[$rank] ?? 0) + 1;
+            }
+        }
+
+        // Group entries by stage number
+        $byStage = []; // stageRank => [['subject' => string, 'suffix' => string], ...]
+
+        foreach ($gradeIds as $gId) {
+            $cell = $examRow['cells'][(string) $gId] ?? null;
+            if (!$cell || empty($cell['subjects'])) {
+                continue;
+            }
+            $col = $columnsByGrade[$gId] ?? null;
+            $stageRank = $this->inferStageRank($col);
+            $shortSuffix = $this->shortDepartmentSuffix($col);
+
+            $subNames = array_values(array_filter(array_map(
+                fn ($s) => trim((string) ($s['name'] ?? '')),
+                $cell['subjects']
+            )));
+            if (empty($subNames)) {
+                continue;
+            }
+
+            $joinedSubject = implode(' + ', $subNames);
+            $byStage[$stageRank][] = [
+                'subject' => $joinedSubject,
+                'suffix' => $shortSuffix,
+            ];
+        }
+
+        if (empty($byStage)) {
+            return [['subject' => '—', 'stage' => '—']];
+        }
+
+        ksort($byStage);
+        $lines = [];
+
+        foreach ($byStage as $stageRank => $items) {
+            $stageNum = $stageRank > 0 ? $this->toKurdishDigits((string) $stageRank) : '—';
+            $totalInStage = $stageTotalGrades[$stageRank] ?? count($items);
+
+            // Deduplicate identical subjects within the same stage
+            $uniqueSubjects = [];
+            foreach ($items as $item) {
+                $key = mb_strtolower(preg_replace('/\s+/u', ' ', $item['subject']));
+                if (!isset($uniqueSubjects[$key])) {
+                    $uniqueSubjects[$key] = [
+                        'subject' => $item['subject'],
+                        'suffixes' => [],
+                        'count' => 0,
+                    ];
+                }
+                $uniqueSubjects[$key]['count']++;
+                if (!in_array($item['suffix'], $uniqueSubjects[$key]['suffixes'], true)) {
+                    $uniqueSubjects[$key]['suffixes'][] = $item['suffix'];
+                }
+            }
+
+            foreach ($uniqueSubjects as $u) {
+                if ($stageRank <= 0) {
+                    $stageDisplay = '—';
+                } elseif (count($uniqueSubjects) === 1 && $u['count'] >= $totalInStage) {
+                    // All departments of this stage share this exact exam -> just show stage number (e.g. ١)
+                    $stageDisplay = $stageNum;
+                } else {
+                    $tags = array_map(fn ($suf) => $stageNum . $suf, $u['suffixes']);
+                    $stageDisplay = implode('، ', array_unique($tags));
+                }
+
+                $lines[] = [
+                    'subject' => $u['subject'],
+                    'stage' => $stageDisplay,
+                ];
+            }
+        }
+
+        return $lines;
+    }
+
+    private function shortDepartmentSuffix(?array $col): string
+    {
+        if (!$col) {
+            return '';
+        }
+
+        $raw = mb_strtolower(trim(
+            (string) ($col['department_label'] ?? '') . ' ' .
+            (string) ($col['stage_title'] ?? '') . ' ' .
+            (string) ($col['class_name'] ?? '')
+        ));
+
+        if (str_contains($raw, 'سایبەر') || str_contains($raw, 'سایبه‌ر') || str_contains($raw, 'cyber')) {
+            return 'سایبەر';
+        }
+        if (
+            str_contains($raw, 'ژیری')
+            || str_contains($raw, 'زیرەکی')
+            || str_contains($raw, 'دەستکرد')
+            || str_contains($raw, 'ده‌ستکرد')
+            || preg_match('/\bai\b/u', $raw)
+        ) {
+            return 'ژیری';
+        }
+        if (
+            str_contains($raw, 'کارگێڕی')
+            || str_contains($raw, 'کارگیری')
+            || str_contains($raw, 'ژمێریاری')
+            || str_contains($raw, 'accounting')
+            || str_contains($raw, 'admin')
+        ) {
+            return 'کارگێڕی';
+        }
+        if (
+            str_contains($raw, 'کۆمپیوتەر')
+            || str_contains($raw, 'کۆمپیوته‌ر')
+            || str_contains($raw, 'پڕۆگرام')
+            || str_contains($raw, 'پرۆگرام')
+            || str_contains($raw, 'نێتوۆرک')
+            || str_contains($raw, 'نیتۆرک')
+            || str_contains($raw, 'computer')
+            || str_contains($raw, 'software')
+            || str_contains($raw, 'network')
+        ) {
+            return '';
+        }
+
+        return '';
+    }
+
+    /**
+     * Build printable pages for "تۆماری پێدان و وەرگرتنەوەی دەفتەر بەمامۆستای وانە"
+     * One page per exam day listing every stage/department, its subject(s), and subject teacher(s).
+     */
+    public function buildTeacherBookletLogs(array $scheduleData): array
+    {
+        $columns = $scheduleData['columns'] ?? [];
+        $rows = $scheduleData['rows'] ?? [];
+        if (empty($columns) || empty($rows)) {
+            return [];
+        }
+
+        // Group consecutive columns that share the same stage rank (e.g. multiple departments of قۆناغی یەکەم or پێنجەم)
+        $stageGroups = [];
+        foreach ($columns as $col) {
+            $rank = $this->inferStageRank($col);
+            $count = count($stageGroups);
+            if ($count > 0 && $rank > 0 && $stageGroups[$count - 1]['rank'] === $rank) {
+                $stageGroups[$count - 1]['columns'][] = $col;
+            } else {
+                $stageGroups[] = [
+                    'rank' => $rank,
+                    'columns' => [$col],
+                ];
+            }
+        }
+
+        $pages = [];
+        foreach ($rows as $row) {
+            $date = $row['date'] ?? '';
+            if ($date === '') {
+                continue;
+            }
+
+            $entries = [];
+            $anyExamOnDay = false;
+
+            foreach ($stageGroups as $grp) {
+                $grpCols = $grp['columns'];
+                $isGrouped = count($grpCols) > 1;
+                $stageWord = $this->stageRankToKurdishWord($grp['rank']);
+
+                foreach ($grpCols as $idx => $col) {
+                    $gId = (string) ($col['grade_id'] ?? '');
+                    $cell = $row['cells'][$gId] ?? null;
+                    $subs = $cell['subjects'] ?? [];
+                    $hasExam = !empty($subs);
+                    if ($hasExam) {
+                        $anyExamOnDay = true;
+                    }
+
+                    $subjectNames = [];
+                    $teacherNames = [];
+                    foreach ($subs as $sub) {
+                        $sName = trim((string) ($sub['name'] ?? ''));
+                        if ($sName !== '') {
+                            $subjectNames[] = $sName;
+                        }
+                        $tRaw = trim((string) ($sub['teacher_name'] ?? ''));
+                        if ($tRaw !== '') {
+                            $tShort = $this->formatTeacherName($tRaw, true);
+                            if ($tShort !== '' && !in_array($tShort, $teacherNames, true)) {
+                                $teacherNames[] = $tShort;
+                            }
+                        }
+                    }
+
+                    if ($isGrouped) {
+                        $stageLabel = $stageWord !== '' ? $stageWord : $this->cleanStageTitle($col);
+                        $deptLabel = $this->extractDepartmentDisplayLabel($col);
+                    } else {
+                        $stageLabel = $this->cleanStageTitle($col);
+                        $deptLabel = '';
+                    }
+
+                    $entries[] = [
+                        'grade_id' => (int) ($col['grade_id'] ?? 0),
+                        'is_grouped' => $isGrouped,
+                        'is_group_start' => $idx === 0,
+                        'group_rowspan' => count($grpCols),
+                        'stage_label' => $stageLabel,
+                        'dept_label' => $deptLabel,
+                        'has_exam' => $hasExam,
+                        'subject_name' => implode(' + ', $subjectNames),
+                        'teacher_name' => implode(' + ', $teacherNames),
+                    ];
+                }
+            }
+
+            if (!$anyExamOnDay) {
+                continue;
+            }
+
+            $formattedDate = str_replace('-', '/', (string) ($row['formatted_date'] ?? $date));
+
+            $pages[] = [
+                'date' => $date,
+                'day_name' => $row['day_name'] ?? '',
+                'formatted_date' => $formattedDate,
+                'entries' => $entries,
+            ];
+        }
+
+        return $pages;
+    }
+
+    /**
+     * Build printable pages for "تۆماری غیاباتی ناو کەرتەکان"
+     * One page per sector per time slot, listing all exam days with subjects, stages, and proctor.
+     */
+    public function buildSectorAbsenceLogs(array $scheduleData, ?string $slotIdFilter = null): array
+    {
+        $proctoring = $scheduleData['proctoring'] ?? null;
+        $tables = $proctoring['tables'] ?? [];
+        if (empty($tables)) {
+            return [];
+        }
+
+        $columns = $scheduleData['columns'] ?? [];
+        $rows = $scheduleData['rows'] ?? [];
+        $timeGroups = $scheduleData['time_groups'] ?? [];
+        $sectorNames = $proctoring['sector_names'] ?? [];
+        $sectorExcludedGrades = $proctoring['sector_excluded_grades'] ?? [];
+
+        $columnsByGrade = [];
+        foreach ($columns as $col) {
+            $columnsByGrade[(int) ($col['grade_id'] ?? 0)] = $col;
+        }
+
+        $rowsByDate = [];
+        foreach ($rows as $r) {
+            if (!empty($r['date'])) {
+                $rowsByDate[$r['date']] = $r;
+            }
+        }
+
+        $slotGradeIds = [];
+        foreach ($timeGroups as $idx => $tg) {
+            $sId = (string) ($tg['id'] ?? ('slot-' . $idx));
+            $slotGradeIds[$sId] = array_map('intval', $tg['grade_ids'] ?? []);
+        }
+        $allGradeIds = array_map(fn ($c) => (int) ($c['grade_id'] ?? 0), $columns);
+
+        $pages = [];
+
+        foreach ($tables as $table) {
+            $sId = (string) ($table['slot_id'] ?? 'default');
+            if ($slotIdFilter !== null && $slotIdFilter !== '' && $sId !== $slotIdFilter) {
+                continue;
+            }
+
+            $gradeIds = !empty($slotGradeIds[$sId]) ? $slotGradeIds[$sId] : $allGradeIds;
+            $sectors = $table['sectors'] ?? [];
+            $grid = $table['grid'] ?? [];
+            $slotExcludedMap = $sectorExcludedGrades[$sId] ?? [];
+
+            $slotStageTotals = [];
+            foreach ($gradeIds as $gId) {
+                $rank = $this->inferStageRank($columnsByGrade[$gId] ?? null);
+                $slotStageTotals[$rank] = ($slotStageTotals[$rank] ?? 0) + 1;
+            }
+
+            foreach ($sectors as $sector) {
+                $secNum = (int) ($sector['number'] ?? 0);
+                $secLabel = $sector['label'] ?? $this->toKurdishDigits((string) $secNum);
+
+                $customName = trim((string) ($sectorNames[$secNum] ?? $sectorNames[(string) $secNum] ?? ''));
+                $sectorDisplayName = $customName !== '' ? $customName : ('کەرتی ' . $secLabel);
+
+                $excludedForSector = array_map(
+                    'intval',
+                    $slotExcludedMap[$secNum] ?? $slotExcludedMap[(string) $secNum] ?? []
+                );
+                $sectorGradeIds = !empty($excludedForSector)
+                    ? array_values(array_diff($gradeIds, $excludedForSector))
+                    : $gradeIds;
+
+                $dayRows = [];
+                foreach ($table['days'] ?? [] as $day) {
+                    $date = $day['date'] ?? '';
+                    if ($date === '') {
+                        continue;
+                    }
+
+                    $examRow = $rowsByDate[$date] ?? null;
+                    $subjectLines = !empty($sectorGradeIds)
+                        ? $this->extractDaySubjectLines($examRow, $sectorGradeIds, $columnsByGrade, $slotStageTotals)
+                        : [['subject' => '—', 'stage' => '—']];
+
+                    $entries = $grid[$secNum][$date] ?? $grid[(string) $secNum][$date] ?? [];
+                    $proctorParts = [];
+                    foreach ($entries as $entry) {
+                        $short = $this->formatTeacherName((string) ($entry['name'] ?? ''), true);
+                        if ($short !== '') {
+                            $proctorParts[] = $short;
+                        }
+                    }
+
+                    $formattedDate = str_replace('-', '/', (string) ($day['formatted_date'] ?? $date));
+
+                    $dayRows[] = [
+                        'date' => $date,
+                        'day_name' => $day['day_name'] ?? '',
+                        'formatted_date' => $formattedDate,
+                        'subject_lines' => $subjectLines,
+                        'proctor_name' => implode(' + ', $proctorParts),
+                    ];
+                }
+
+                if (empty($dayRows)) {
+                    continue;
+                }
+
+                $pages[] = [
+                    'slot_id' => $sId,
+                    'time' => $table['time'] ?? '',
+                    'header_bg' => $table['header_bg'] ?? '',
+                    'header_text' => $table['header_text'] ?? '',
+                    'sector_number' => $secNum,
+                    'sector_name' => $sectorDisplayName,
+                    'days' => $dayRows,
+                ];
+            }
+        }
+
+        return $pages;
+    }
+
+    private function stageRankToKurdishWord(int $rank): string
+    {
+        return match ($rank) {
+            1 => 'یەکەم',
+            2 => 'دووەم',
+            3 => 'سێیەم',
+            4 => 'چوارەم',
+            5 => 'پێنجەم',
+            default => '',
+        };
+    }
+
+    private function cleanStageTitle(array $col): string
+    {
+        $title = trim((string) ($col['stage_title'] ?? $col['class_name'] ?? ''));
+        $cleaned = preg_replace('/^قۆناغی\s+/u', '', $title);
+        return trim((string) ($cleaned !== '' ? $cleaned : $title));
+    }
+
+    private function extractDepartmentDisplayLabel(array $col): string
+    {
+        $dept = trim((string) ($col['department_label'] ?? ''));
+        if ($dept !== '') {
+            return $dept;
+        }
+        $title = trim((string) ($col['stage_title'] ?? $col['class_name'] ?? ''));
+        $stripped = preg_replace('/^قۆناغی\s*(یەکەمی|یەکەم|دووەمی|دووەم|سێیەمی|سێیەم|چوارەمی|چوارەم|پێنجەمی|پێنجەم)\s*/u', '', $title);
+        $stripped = trim((string) $stripped);
+        return $stripped !== '' ? $stripped : 'کۆمپیوتەر';
+    }
+
+    private function inferStageRank(?array $col): int
+    {
+        if (!$col) {
+            return 0;
+        }
+        $text = trim((string) (($col['stage_title'] ?? '') . ' ' . ($col['class_name'] ?? '')));
+        if (str_contains($text, 'یەکەم') || preg_match('/\b1\b|١/u', $text)) return 1;
+        if (str_contains($text, 'دووەم') || preg_match('/\b2\b|٢/u', $text)) return 2;
+        if (str_contains($text, 'سێیەم') || preg_match('/\b3\b|٣/u', $text)) return 3;
+        if (str_contains($text, 'چوارەم') || preg_match('/\b4\b|٤/u', $text)) return 4;
+        if (str_contains($text, 'پێنجەم') || preg_match('/\b5\b|٥/u', $text)) return 5;
+        return 0;
+    }
+}
