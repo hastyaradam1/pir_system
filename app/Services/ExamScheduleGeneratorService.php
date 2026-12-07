@@ -51,6 +51,11 @@ class ExamScheduleGeneratorService
             ->whereHas('students', function ($studentQuery) {
                 $studentQuery->withoutGlobalScope(DepartmentScope::class);
             })
+            ->withCount([
+                'students' => function ($studentQuery) {
+                    $studentQuery->withoutGlobalScope(DepartmentScope::class);
+                },
+            ])
             ->with([
                 'subjects' => function ($q) {
                     $q->withoutGlobalScope(DepartmentScope::class)
@@ -106,6 +111,7 @@ class ExamScheduleGeneratorService
                 'department_name' => $deptName,
                 'department_kurdish' => $deptKurdish,
                 'department_short' => $deptShort,
+                'students_count' => (int) ($grade->students_count ?? 0),
                 'subjects' => $grade->subjects->map(function ($subject) {
                     return [
                         'id' => $subject->id,

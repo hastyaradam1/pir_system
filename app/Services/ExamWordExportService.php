@@ -916,6 +916,141 @@ class ExamWordExportService
         return $this->buildDocx($body, self::A4_W, self::A4_H, false, self::MARGIN);
     }
 
+    /**
+     * 7. Sector Covers — "بەرگی کەرتەکان" (A4 Landscape, exact 1 page per sector)
+     */
+    public function exportSectorCoversDocx(ExamSchedule $schedule, array $pages): string
+    {
+        if (empty($pages)) {
+            $body = $this->pXml('هیچ خشتەیەکی چاودێری پاشەکەوت نەکراوە بۆ دروستکردنی بەرگی کەرتەکان.', ['size' => 14, 'line' => 320]);
+            return $this->buildDocx($body, self::A4_H, self::A4_W, true, self::MARGIN);
+        }
+
+        $margin = 460; // ~8 mm clean landscape cover frame margin
+        $contentW = self::A4_H - (2 * $margin);
+        $frameH = self::A4_W - (2 * $margin) - 520; // Exact height for 1-page A4 landscape cover with zero overflow
+
+        $body = '';
+
+        foreach ($pages as $pIdx => $page) {
+            if ($pIdx > 0) {
+                $body .= '<w:p><w:pPr><w:pageBreakBefore/><w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>';
+            }
+
+            $grades = $page['grades'] ?? [];
+            $gradeCount = count($grades);
+
+            // Distinct soft accent palette per time slot so different exam hours stand out clearly
+            $slotPalettes = [
+                ['fill' => 'FEF9C3', 'border' => 'CA8A04', 'accent' => '854D0E'], // Warm soft yellow
+                ['fill' => 'E0F2FE', 'border' => '0284C7', 'accent' => '075985'], // Soft sky blue
+                ['fill' => 'DCFCE7', 'border' => '16A34A', 'accent' => '166534'], // Soft mint green
+                ['fill' => 'F3E8FF', 'border' => '9333EA', 'accent' => '6B21A8'], // Soft lavender
+                ['fill' => 'FFE4E6', 'border' => 'E11D48', 'accent' => '9F1239'], // Soft rose
+            ];
+            $paletteIdx = abs((int) ($page['slot_index'] ?? $pIdx)) % count($slotPalettes);
+            $defaultPal = $slotPalettes[$paletteIdx];
+
+            $rawBg = $this->cleanHex($page['header_bg'] ?? null, '');
+            $bgHex = ($rawBg !== '' && $rawBg !== 'FFFFFF' && $rawBg !== 'F8FAFC')
+                ? $this->tintHex($rawBg, 0.84)
+                : $defaultPal['fill'];
+            $borderHex = ($rawBg !== '' && $rawBg !== 'FFFFFF' && $rawBg !== 'F8FAFC')
+                ? $this->darkenHex($rawBg, 0.35)
+                : $defaultPal['border'];
+            $accentHex = $defaultPal['accent'];
+
+            // Scale typography cleanly for A4 landscape layout
+            $titlePt = $gradeCount <= 3 ? 34.0 : ($gradeCount <= 5 ? 29.0 : 25.0);
+            $timePt = $gradeCount <= 3 ? 21.0 : ($gradeCount <= 5 ? 18.5 : 16.5);
+            $gradePt = $gradeCount <= 3 ? 18.5 : ($gradeCount <= 5 ? 16.0 : 14.0);
+            $totalPt = $gradeCount <= 3 ? 22.0 : ($gradeCount <= 5 ? 19.0 : 17.0);
+            $gradeGap = $gradeCount <= 3 ? 110 : ($gradeCount <= 5 ? 75 : 50);
+
+            $inner = '';
+
+            // Institute header
+            $inner .= $this->pXml((string) $schedule->institute_name, [
+                'size' => 15.5,
+                'line' => 350,
+                'color' => $accentHex,
+                'spaceAfter' => 140,
+                'borderBottom' => $borderHex,
+                'borderBottomSz' => 10,
+            ]);
+
+            // Main Sector Title (e.g. کەرتی یەکەم / کەرتی (Lab 4))
+            $inner .= $this->pXml((string) ($page['sector_title'] ?? ''), [
+                'size' => $titlePt,
+                'line' => (int) round($titlePt * 25),
+                'color' => $accentHex,
+                'spaceBefore' => 120,
+                'spaceAfter' => 110,
+            ]);
+
+            // Exam Time line (e.g. کاتژمێر ٣:٠٠)
+            $timeText = trim((string) ($page['time'] ?? ''));
+            if ($timeText !== '') {
+                $inner .= $this->pXml('کاتژمێر ' . $timeText, [
+                    'size' => $timePt,
+                    'line' => (int) round($timePt * 25),
+                    'color' => '0F172A',
+                    'spaceAfter' => 180,
+                ]);
+            }
+
+            // Active stages / departments and their student counts
+            foreach ($grades as $g) {
+                $lineText = ($g['label'] ?? '') . ' (' . ($g['count_display'] ?? '٠') . ') خوێندکار';
+                $inner .= $this->pXml($lineText, [
+                    'size' => $gradePt,
+                    'line' => (int) round($gradePt * 25),
+                    'color' => '111827',
+                    'spaceAfter' => $gradeGap,
+                ]);
+            }
+
+            // Total students in sector
+            $inner .= $this->pXml('کۆی گشتی (' . ($page['total_display'] ?? '٠') . ')', [
+                'size' => $totalPt,
+                'line' => (int) round($totalPt * 25),
+                'color' => $accentHex,
+                'spaceBefore' => 140,
+                'spaceAfter' => 40,
+            ]);
+
+            $coverCell = $this->cellXml($inner, $contentW, [
+                'fill' => $bgHex,
+                'padV' => 220,
+                'padH' => 320,
+                'valign' => 'center',
+            ]);
+
+            $rowXml = $this->trXml([$coverCell], $frameH, false, true);
+            $body .= $this->tableXml([$contentW], $rowXml, $borderHex, $borderHex);
+        }
+
+        return $this->buildDocx($body, self::A4_H, self::A4_W, true, $margin);
+    }
+
+    private function tintHex(string $hex, float $factor): string
+    {
+        $clean = $this->cleanHex($hex, 'F8FAFC');
+        $r = (int) round(hexdec(substr($clean, 0, 2)) + (255 - hexdec(substr($clean, 0, 2))) * $factor);
+        $g = (int) round(hexdec(substr($clean, 2, 2)) + (255 - hexdec(substr($clean, 2, 2))) * $factor);
+        $b = (int) round(hexdec(substr($clean, 4, 2)) + (255 - hexdec(substr($clean, 4, 2))) * $factor);
+        return sprintf('%02X%02X%02X', min(255, max(0, $r)), min(255, max(0, $g)), min(255, max(0, $b)));
+    }
+
+    private function darkenHex(string $hex, float $factor): string
+    {
+        $clean = $this->cleanHex($hex, '1E3A5F');
+        $r = (int) round(hexdec(substr($clean, 0, 2)) * (1.0 - $factor));
+        $g = (int) round(hexdec(substr($clean, 2, 2)) * (1.0 - $factor));
+        $b = (int) round(hexdec(substr($clean, 4, 2)) * (1.0 - $factor));
+        return sprintf('%02X%02X%02X', min(255, max(0, $r)), min(255, max(0, $g)), min(255, max(0, $b)));
+    }
+
     // =========================================================================
     // Exact Text-to-Box Sizing Helpers
     // =========================================================================

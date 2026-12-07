@@ -94,7 +94,7 @@ const exportToExcel = async () => {
   ])
 
   const workbook = new ExcelJS.Workbook()
-  workbook.creator = 'پەیمانگای کۆمپیوتەری رانیەی ناحکومی'
+  workbook.creator = 'پەیمانگەی ڕانیەی ناحکومی'
   workbook.created = new Date()
 
   // ✅ use for..of so await works correctly
@@ -191,7 +191,7 @@ const exportToExcel = async () => {
           if (seat?.student) {
             const s = seat.student
             const group = s.group ? ` (${s.group})` : ''
-            rowData[getExcelSeatColumn(col) - 1] = `${s.name}\nقۆناغی ${s.class_name}${group}\nپەیمانگای کۆمپیوتەری رانیەی ناحکومی`
+            rowData[getExcelSeatColumn(col) - 1] = `${s.name}\nقۆناغی ${s.class_name}${group}\nپەیمانگەی ڕانیەی ناحکومی`
           } else {
             rowData[getExcelSeatColumn(col) - 1] = 'بەتاڵە'
           }
@@ -374,7 +374,7 @@ const printPage = () => {
                       ({{ getSeat(timeSlot.seat_map, row, col).student.group }})
                     </span>
                   </div>
-                  <div class="institute-print">پەیمانگای کۆمپیوتەری رانیەی ناحکومی</div>
+                  <div class="institute-print">پەیمانگەی ڕانیەی ناحکومی</div>
                 </div>
                 <div v-else class="empty-cell">
                   <span class="empty-text">بەتاڵە</span>
@@ -401,7 +401,7 @@ const printPage = () => {
         </table>
 
         <div class="page-footer">
-          <span>پەیمانگای کۆمپیوتەری رانیەی ناحکومی</span> -
+          <span>پەیمانگەی ڕانیەی ناحکومی</span> -
           <span>بەرواری چاپکردن: {{ new Date().toLocaleDateString('ar-IQ') }}</span>
         </div>
       </div>

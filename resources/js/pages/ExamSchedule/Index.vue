@@ -2263,6 +2263,31 @@ const downloadStudentAbsenceLogWord = async (slotId = null) => {
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
   window.location.href = route('exam-schedule.student-absence-log.word', params)
 }
+
+// ==================== SECTOR COVERS (بەرگی کەرتەکان) ====================
+const openSectorCoversPrint = async (slotId = null) => {
+  if (!proctoringData.value?.tables?.length) {
+    toast.info('سەرەتا خشتەی چاودێری دروست بکە')
+    return
+  }
+  syncProctoringOverrides()
+  await saveSchedule()
+  if (!activeScheduleId.value) return
+  const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
+  window.open(route('exam-schedule.sector-covers.print', params), '_blank')
+}
+
+const downloadSectorCoversWord = async (slotId = null) => {
+  if (!proctoringData.value?.tables?.length) {
+    toast.info('سەرەتا خشتەی چاودێری دروست بکە')
+    return
+  }
+  syncProctoringOverrides()
+  await saveSchedule()
+  if (!activeScheduleId.value) return
+  const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
+  window.location.href = route('exam-schedule.sector-covers.word', params)
+}
 </script>
 
 <template>
@@ -3358,7 +3383,7 @@ const downloadStudentAbsenceLogWord = async (slotId = null) => {
               activeOutputTab === 'logs' ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800',
             ]"
           >
-            {{ toKurdishDigits(4) }} تۆمار
+            {{ toKurdishDigits(5) }} تۆمار
           </span>
         </button>
       </div>
@@ -4697,6 +4722,103 @@ const downloadStudentAbsenceLogWord = async (slotId = null) => {
           <div v-else class="flex flex-wrap items-center justify-between gap-4 bg-white p-5">
             <p class="text-base font-semibold text-slate-600">
               بۆ دروستکردنی تۆماری نەهاتنی خوێندکاران، سەرەتا پێویستە خشتەی چاودێری مامۆستایان دروست بکەیت.
+            </p>
+            <button
+              type="button"
+              @click="activeOutputTab = 'proctoring'"
+              class="rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-teal-800 md:text-base"
+            >
+              🛡️ چوون بۆ خشتەی چاودێری
+            </button>
+          </div>
+        </div>
+
+        <!-- 5. Sector Covers (بەرگی کەرتەکان) -->
+        <div class="overflow-hidden rounded-2xl border-2 border-purple-200 bg-purple-50/40 shadow-md">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-purple-200 bg-gradient-to-l from-purple-900 via-violet-900 to-slate-900 px-5 py-4 text-white">
+            <div class="flex items-center gap-3">
+              <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-xl">🏷️</span>
+              <div>
+                <h2 class="text-lg font-extrabold md:text-xl">بەرگی کەرتەکان</h2>
+                <p class="mt-0.5 text-sm text-purple-100 md:text-base">
+                  بۆ هەر کەرتێک پەڕەیەکی سەربەخۆی A4 درێژی بە ناوی کەرت، کاتژمێر، قۆناغەکان، ژمارەی ڕاستەقینەی خوێندکاران لە داتابەیسەوە و کۆی گشتی
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <template v-if="proctoringData && proctoringData.tables?.length">
+            <!-- Print & Word Actions -->
+            <div class="space-y-3 p-5">
+              <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-purple-200 bg-white p-4">
+                <div>
+                  <div class="text-base font-extrabold text-slate-900">
+                    هەموو کاتەکان بەیەکەوە ({{ toKurdishDigits(proctoringData.tables.length) }} کات — {{ toKurdishDigits(proctoringData.tables.reduce((acc, t) => acc + (t.sectors?.length || 0), 0)) }} پەڕە)
+                  </div>
+                  <div class="mt-0.5 text-sm text-slate-600">
+                    بەرگی هەموو کەرتەکانی هەموو کاتەکان لە یەک فایلی پرێنت یان وۆرددا (هەر کەرتێک پەڕەیەکی A4)
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    :disabled="isSaving"
+                    @click="openSectorCoversPrint(null)"
+                    class="rounded-xl bg-purple-700 px-5 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-purple-800 disabled:opacity-50 md:text-base"
+                  >
+                    🖨️ پرێنتکردنی هەموو کاتەکان
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="isSaving"
+                    @click="downloadSectorCoversWord(null)"
+                    class="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50 md:text-base"
+                  >
+                    📄 داگرتن بە وۆرد (هەموو کاتەکان)
+                  </button>
+                </div>
+              </div>
+
+              <!-- Individual Time Slot Buttons (when 2+ slots exist) -->
+              <div v-if="proctoringData.tables.length > 1" class="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div
+                  v-for="tbl in proctoringData.tables"
+                  :key="'scov-' + tbl.slot_id"
+                  class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4"
+                >
+                  <div>
+                    <div class="text-base font-extrabold text-slate-900">🕒 کاتژمێر ( {{ tbl.time }} )</div>
+                    <div class="mt-0.5 text-sm text-slate-600">
+                      {{ toKurdishDigits(tbl.sectors?.length || 0) }} پەڕە (کەرت)
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      :disabled="isSaving"
+                      @click="openSectorCoversPrint(tbl.slot_id)"
+                      class="rounded-xl bg-slate-800 px-4 py-2 text-sm font-bold text-white transition hover:bg-slate-900 disabled:opacity-50"
+                    >
+                      🖨️ پرێنت
+                    </button>
+                    <button
+                      type="button"
+                      :disabled="isSaving"
+                      @click="downloadSectorCoversWord(tbl.slot_id)"
+                      class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      📄 وۆرد
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- Empty State if Proctoring Not Yet Generated -->
+          <div v-else class="flex flex-wrap items-center justify-between gap-4 bg-white p-5">
+            <p class="text-base font-semibold text-slate-600">
+              بۆ دروستکردنی بەرگی کەرتەکان، سەرەتا پێویستە خشتەی چاودێری مامۆستایان دروست بکەیت.
             </p>
             <button
               type="button"

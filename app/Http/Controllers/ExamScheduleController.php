@@ -315,6 +315,34 @@ class ExamScheduleController extends Controller
         return $this->docxResponse($binary, 'student-absence-log-' . $examSchedule->id . $suffix . '.docx');
     }
 
+    public function printSectorCovers(Request $request, ExamSchedule $examSchedule)
+    {
+        $slotId = $request->query('slot');
+        $pages = $this->proctoringGenerator->buildSectorCovers(
+            $examSchedule->schedule_data ?? [],
+            is_string($slotId) && $slotId !== '' ? $slotId : null
+        );
+
+        return view('print.exam_sector_covers_print', [
+            'schedule' => $examSchedule,
+            'pages' => $pages,
+        ]);
+    }
+
+    public function exportSectorCoversWord(Request $request, ExamSchedule $examSchedule)
+    {
+        $slotId = $request->query('slot');
+        $pages = $this->proctoringGenerator->buildSectorCovers(
+            $examSchedule->schedule_data ?? [],
+            is_string($slotId) && $slotId !== '' ? $slotId : null
+        );
+
+        $suffix = is_string($slotId) && $slotId !== '' ? ('-' . preg_replace('/[^a-zA-Z0-9_-]/', '', $slotId)) : '-all';
+        $binary = $this->wordExporter->exportSectorCoversDocx($examSchedule, $pages);
+
+        return $this->docxResponse($binary, 'sector-covers-' . $examSchedule->id . $suffix . '.docx');
+    }
+
     private function docxResponse(string $binary, string $filename)
     {
         return response($binary, 200, [

@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\Scopes\DepartmentScope;
+use App\Models\Student;
 use App\Models\Teacher;
 use Illuminate\Support\Collection;
 
@@ -1142,6 +1144,191 @@ class ProctoringScheduleGeneratorService
         }
 
         return $pages;
+    }
+
+    /**
+     * Build printable cover pages for "بەرگی کەرتەکان"
+     * One A4 cover page per sector per time slot with real DB student counts
+     * (auto-distributed across non-excluded sectors, with optional manual overrides).
+     */
+    public function buildSectorCovers(array $scheduleData, ?string $slotIdFilter = null): array
+    {
+        $proctoring = $scheduleData['proctoring'] ?? null;
+        $tables = $proctoring['tables'] ?? [];
+        if (empty($tables)) {
+            return [];
+        }
+
+        $columns = $scheduleData['columns'] ?? [];
+        $timeGroups = $scheduleData['time_groups'] ?? [];
+        $sectorNames = $proctoring['sector_names'] ?? [];
+        $sectorExcludedGrades = $proctoring['sector_excluded_grades'] ?? [];
+
+        $columnsByGrade = [];
+        foreach ($columns as $col) {
+            $columnsByGrade[(int) ($col['grade_id'] ?? 0)] = $col;
+        }
+
+        $slotGradeIds = [];
+        foreach ($timeGroups as $idx => $tg) {
+            $sId = (string) ($tg['id'] ?? ('slot-' . $idx));
+            $slotGradeIds[$sId] = array_map('intval', $tg['grade_ids'] ?? []);
+        }
+        $allGradeIds = array_map(fn ($c) => (int) ($c['grade_id'] ?? 0), $columns);
+
+        // Fetch real active student counts per grade_id from database
+        $realStudentCounts = Student::withoutGlobalScope(DepartmentScope::class)
+            ->selectRaw('class_id, COUNT(*) as cnt')
+            ->groupBy('class_id')
+            ->pluck('cnt', 'class_id')
+            ->map(fn ($v) => (int) $v)
+            ->all();
+
+        $pages = [];
+
+        foreach ($tables as $tIdx => $table) {
+            $sId = (string) ($table['slot_id'] ?? 'default');
+            if ($slotIdFilter !== null && $slotIdFilter !== '' && $sId !== $slotIdFilter) {
+                continue;
+            }
+
+            $gradeIds = !empty($slotGradeIds[$sId]) ? $slotGradeIds[$sId] : $allGradeIds;
+            $sectors = $table['sectors'] ?? [];
+            $slotExcludedMap = $sectorExcludedGrades[$sId] ?? [];
+
+            // Count how many grades in this slot share each stage rank
+            $slotStageTotals = [];
+            foreach ($gradeIds as $gId) {
+                $rank = $this->inferStageRank($columnsByGrade[$gId] ?? null);
+                $slotStageTotals[$rank] = ($slotStageTotals[$rank] ?? 0) + 1;
+            }
+
+            // Precompute balanced auto-distribution of real DB students per grade across active sectors
+            $autoDist = []; // [secNum][gradeId] => int
+            foreach ($gradeIds as $gId) {
+                $activeSecNums = [];
+                foreach ($sectors as $sector) {
+                    $secNum = (int) ($sector['number'] ?? 0);
+                    $excludedForSector = array_map(
+                        'intval',
+                        $slotExcludedMap[$secNum] ?? $slotExcludedMap[(string) $secNum] ?? []
+                    );
+                    if (!in_array($gId, $excludedForSector, true)) {
+                        $activeSecNums[] = $secNum;
+                    }
+                }
+                $totalStudents = (int) ($realStudentCounts[$gId] ?? 0);
+                $activeCount = count($activeSecNums);
+                if ($activeCount > 0) {
+                    $base = intdiv($totalStudents, $activeCount);
+                    $rem = $totalStudents % $activeCount;
+                    foreach ($activeSecNums as $idx => $secNum) {
+                        $autoDist[$secNum][$gId] = $base + ($idx < $rem ? 1 : 0);
+                    }
+                }
+            }
+
+            $timeDisplay = trim((string) ($table['time'] ?? ''));
+
+            foreach ($sectors as $sector) {
+                $secNum = (int) ($sector['number'] ?? 0);
+                $secLabel = (string) ($sector['label'] ?? $this->toKurdishDigits((string) $secNum));
+                $customName = trim((string) ($sectorNames[$secNum] ?? $sectorNames[(string) $secNum] ?? ''));
+                $coverTitle = $this->formatSectorCoverTitle($secNum, $secLabel, $customName);
+
+                $excludedForSector = array_map(
+                    'intval',
+                    $slotExcludedMap[$secNum] ?? $slotExcludedMap[(string) $secNum] ?? []
+                );
+
+                $gradeLines = [];
+                $sectorTotal = 0;
+
+                foreach ($gradeIds as $gId) {
+                    if (in_array($gId, $excludedForSector, true)) {
+                        continue;
+                    }
+
+                    $col = $columnsByGrade[$gId] ?? null;
+                    $rank = $this->inferStageRank($col);
+                    $stageWord = $rank > 0 ? $this->stageRankToKurdishWord($rank) : $this->cleanStageTitle($col ?? []);
+                    $stageLabel = 'قۆناغی ' . $stageWord;
+
+                    if (($slotStageTotals[$rank] ?? 1) > 1 && $col) {
+                        $deptShort = $this->shortDepartmentSuffix($col);
+                        if ($deptShort !== '') {
+                            $stageLabel .= ' - ' . $deptShort;
+                        }
+                    }
+
+                    $count = (int) ($autoDist[$secNum][$gId] ?? 0);
+
+                    $sectorTotal += $count;
+
+                    $gradeLines[] = [
+                        'grade_id' => $gId,
+                        'label' => $stageLabel,
+                        'count' => $count,
+                        'count_display' => $this->toKurdishDigits((string) $count),
+                    ];
+                }
+
+                $pages[] = [
+                    'slot_id' => $sId,
+                    'slot_index' => $tIdx,
+                    'time' => $timeDisplay,
+                    'header_bg' => $table['header_bg'] ?? '',
+                    'header_text' => $table['header_text'] ?? '',
+                    'sector_number' => $secNum,
+                    'sector_title' => $coverTitle,
+                    'grades' => $gradeLines,
+                    'total' => $sectorTotal,
+                    'total_display' => $this->toKurdishDigits((string) $sectorTotal),
+                ];
+            }
+        }
+
+        return $pages;
+    }
+
+    private function formatSectorCoverTitle(int $secNum, string $secLabel, string $customName): string
+    {
+        if ($customName !== '') {
+            if (preg_match('/^کەرت/u', $customName)) {
+                return $customName;
+            }
+            return 'کەرتی (' . $customName . ')';
+        }
+
+        $ordinal = $this->sectorNumberToKurdishOrdinal($secNum);
+        return $ordinal !== '' ? ('کەرتی ' . $ordinal) : ('کەرتی ' . $secLabel);
+    }
+
+    private function sectorNumberToKurdishOrdinal(int $num): string
+    {
+        return match ($num) {
+            1 => 'یەکەم',
+            2 => 'دووەم',
+            3 => 'سێیەم',
+            4 => 'چوارەم',
+            5 => 'پێنجەم',
+            6 => 'شەشەم',
+            7 => 'حەوتەم',
+            8 => 'هەشتەم',
+            9 => 'نۆیەم',
+            10 => 'دەیەم',
+            11 => 'یازدەیەم',
+            12 => 'دوازدەیەم',
+            13 => 'سێزدەیەم',
+            14 => 'چواردەیەم',
+            15 => 'پازدەیەم',
+            16 => 'شازدەیەم',
+            17 => 'حەڤدەیەم',
+            18 => 'هەژدەیەم',
+            19 => 'نۆزدەیەم',
+            20 => 'بیستەم',
+            default => '',
+        };
     }
 
     private function stageRankToKurdishWord(int $rank): string

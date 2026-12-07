@@ -384,6 +384,8 @@ Route::group(['middleware' => ['auth', 'role:Admin|SuperAdmin']], function () {
         Route::get('/{examSchedule}/sector-absence-log/word', [ExamScheduleController::class, 'exportSectorAbsenceLogWord'])->name('sector-absence-log.word');
         Route::get('/{examSchedule}/student-absence-log/print', [ExamScheduleController::class, 'printStudentAbsenceLog'])->name('student-absence-log.print');
         Route::get('/{examSchedule}/student-absence-log/word', [ExamScheduleController::class, 'exportStudentAbsenceLogWord'])->name('student-absence-log.word');
+        Route::get('/{examSchedule}/sector-covers/print', [ExamScheduleController::class, 'printSectorCovers'])->name('sector-covers.print');
+        Route::get('/{examSchedule}/sector-covers/word', [ExamScheduleController::class, 'exportSectorCoversWord'])->name('sector-covers.word');
     });
 });
 Route::group(['middleware' => ['auth', 'role:|SuperAdmin|Admin|Administration']], function () {

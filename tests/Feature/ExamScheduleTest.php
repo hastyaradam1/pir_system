@@ -258,6 +258,7 @@ test('all six native docx exports produce valid OOXML archives with NRT Reg font
     $bookletPages = $proctoringService->buildBookletLogs($schedule->schedule_data);
     $teacherPages = $proctoringService->buildTeacherBookletLogs($schedule->schedule_data);
     $sectorPages = $proctoringService->buildSectorAbsenceLogs($schedule->schedule_data);
+    $coverPages = $proctoringService->buildSectorCovers($schedule->schedule_data);
 
     $binaries = [
         'schedule' => $exporter->exportScheduleDocx($schedule),
@@ -266,6 +267,7 @@ test('all six native docx exports produce valid OOXML archives with NRT Reg font
         'teacher' => $exporter->exportTeacherBookletLogDocx($schedule, $teacherPages),
         'sector' => $exporter->exportSectorAbsenceLogDocx($schedule, $sectorPages),
         'student' => $exporter->exportStudentAbsenceLogDocx($schedule, $bookletPages),
+        'covers' => $exporter->exportSectorCoversDocx($schedule, $coverPages),
     ];
 
     foreach ($binaries as $name => $binary) {
