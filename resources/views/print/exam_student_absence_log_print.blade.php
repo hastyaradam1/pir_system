@@ -339,6 +339,40 @@
         </div>
         @endif
 
+        @php
+            $absenceCoverYear = '';
+            if (preg_match('/[٠-٩0-9]{4}\s*[-–—]\s*[٠-٩0-9]{4}/u', (string) $schedule->title, $aym)) {
+                $absenceCoverYear = trim($aym[0]);
+            }
+            $firstAbsencePage = $pages[0] ?? null;
+            foreach ($pages as $p) {
+                if (!empty($p['time']) && ((int) ($p['slot_index'] ?? 0)) % 2 === 1) {
+                    $firstAbsencePage = $p;
+                    break;
+                }
+            }
+            $absIsSecondSlot = ((int) ($firstAbsencePage['slot_index'] ?? 0)) % 2 === 1;
+            $absStageBg = $absIsSecondSlot ? '#1e3a5f' : '#335224';
+            $absTimeBg = $absIsSecondSlot ? '#c9dcbe' : '#cee5c1';
+        @endphp
+        @if($firstAbsencePage)
+            <div class="log-page" style="display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; min-height: 274mm; padding: 6mm 10mm; background-color: #ffffff; border: 2pt solid #1e3a5f; border-radius: 4px; outline: 1pt solid #94a3b8; outline-offset: -4mm;">
+                <img src="{{ asset('images/logo/images.png') }}" alt="Logo" style="width: 310px; height: 310px; object-fit: contain; margin: 0 auto 14px auto;" />
+                <div style="width: 84%; margin: 0 auto 4px auto; background-color: #d6e2f0; color: #1e3a5f; font-size: 16.5pt; padding: 6px 12px; border: 0.75pt solid #cbd5e1;">{{ $schedule->institute_name }}</div>
+                <div style="width: 84%; margin: 0 auto 4px auto; background-color: #dff0d8; color: #3a6b2a; font-size: 16.5pt; padding: 6px 12px; border: 0.75pt solid #cbd5e1;">تاقیـکـردنــەوەی تیۆری نیوەی وەرزی یەکەم</div>
+                @if($absenceCoverYear !== '')
+                <div style="width: 84%; margin: 0 auto 4px auto; background-color: #fff2cc; color: #7a5612; font-size: 16.5pt; padding: 6px 12px; border: 0.75pt solid #cbd5e1;">{{ $absenceCoverYear }}</div>
+                @endif
+                <div style="width: 84%; margin: 0 auto 4px auto; background-color: #d8dee6; color: #374151; font-size: 16pt; padding: 6px 12px; border: 0.75pt solid #cbd5e1;">تۆماری نەهاتنی خوێندکاران</div>
+                @if(!empty($firstAbsencePage['stages_summary']))
+                <div style="width: 84%; margin: 0 auto 4px auto; background-color: {{ $absStageBg }}; color: #ffffff; font-size: 17pt; padding: 7px 12px; border: 0.75pt solid #cbd5e1;">قۆناغی ({{ $firstAbsencePage['stages_summary'] }})</div>
+                @endif
+                @if(!empty($firstAbsencePage['time']))
+                <div style="width: 84%; margin: 0 auto; background-color: {{ $absTimeBg }}; color: #0f172a; font-size: 17pt; padding: 7px 12px; border: 0.75pt solid #cbd5e1;">کاتژمێر &nbsp;&nbsp; {{ $firstAbsencePage['time'] }}</div>
+                @endif
+            </div>
+        @endif
+
         @forelse($pages as $pIdx => $page)
         @php
             $sectorRows = $page['rows'] ?? [];
@@ -348,10 +382,10 @@
                 : max(12, min(25, (int) floor(222 / $secCount)));
             $subjectLines = !empty($page['subject_lines']) ? $page['subject_lines'] : [['subject' => '—', 'stage' => '—']];
         @endphp
-        @if($isWord && !$loop->first)
+        @if($isWord)
             <p style="margin: 0; padding: 0; font-size: 1pt; line-height: 1pt;"><br clear="all" style="mso-special-character: line-break; page-break-before: always;" /></p>
         @endif
-        <div class="log-page @if(!$isWord && !$loop->first) log-page-break @endif">
+        <div class="log-page @if(!$isWord) log-page-break @endif">
             <table class="header-table" dir="rtl">
                 <tr>
                     @if(!$isWord)

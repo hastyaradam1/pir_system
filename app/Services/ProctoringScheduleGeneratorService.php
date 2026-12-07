@@ -669,7 +669,7 @@ class ProctoringScheduleGeneratorService
 
         $pages = [];
 
-        foreach ($tables as $table) {
+        foreach ($tables as $tIdx => $table) {
             $sId = (string) ($table['slot_id'] ?? 'default');
             if ($slotIdFilter !== null && $slotIdFilter !== '' && $sId !== $slotIdFilter) {
                 continue;
@@ -754,6 +754,9 @@ class ProctoringScheduleGeneratorService
 
                 $pages[] = [
                     'slot_id' => $sId,
+                    'slot_index' => $tIdx,
+                    'grade_ids' => $gradeIds,
+                    'exam_row' => $examRow,
                     'time' => $table['time'] ?? '',
                     'stages_summary' => $stagesSummary,
                     'header_bg' => $table['header_bg'] ?? '',
@@ -1063,7 +1066,7 @@ class ProctoringScheduleGeneratorService
 
         $pages = [];
 
-        foreach ($tables as $table) {
+        foreach ($tables as $tIdx => $table) {
             $sId = (string) ($table['slot_id'] ?? 'default');
             if ($slotIdFilter !== null && $slotIdFilter !== '' && $sId !== $slotIdFilter) {
                 continue;
@@ -1133,6 +1136,7 @@ class ProctoringScheduleGeneratorService
 
                 $pages[] = [
                     'slot_id' => $sId,
+                    'slot_index' => $tIdx,
                     'time' => $table['time'] ?? '',
                     'header_bg' => $table['header_bg'] ?? '',
                     'header_text' => $table['header_text'] ?? '',

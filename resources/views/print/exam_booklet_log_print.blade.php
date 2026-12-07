@@ -350,11 +350,77 @@
             $subjectLinesCount = max(1, count($subjectLines));
             $subRowHeightMm = max(4, round($rowHeightMm / $subjectLinesCount, 1));
             $subFontPt = $subjectLinesCount <= 2 ? 9.5 : ($subjectLinesCount <= 4 ? 8.5 : 7.5);
+
+            $coverGrades = [];
+            $seenCoverGrades = [];
+            $examRow = $page['exam_row'] ?? null;
+            if ($examRow && !empty($examRow['cells'])) {
+                foreach ($page['grade_ids'] ?? [] as $gId) {
+                    if (empty($examRow['cells'][(string) $gId]['subjects'])) {
+                        continue;
+                    }
+                    $col = $columnsByGrade[(int) $gId] ?? null;
+                    if (!$col) continue;
+                    $t = trim((string) (($col['stage_title'] ?? '') . ' ' . ($col['class_name'] ?? '')));
+                    $r = str_contains($t, 'یەکەم') || preg_match('/\b1\b|١/u', $t) ? 1
+                        : (str_contains($t, 'دووەم') || preg_match('/\b2\b|٢/u', $t) ? 2
+                        : (str_contains($t, 'سێیەم') || preg_match('/\b3\b|٣/u', $t) ? 3
+                        : (str_contains($t, 'چوارەم') || preg_match('/\b4\b|٤/u', $t) ? 4
+                        : (str_contains($t, 'پێنجەم') || preg_match('/\b5\b|٥/u', $t) ? 5 : 0))));
+                    $wMap = [1 => 'یەکەم', 2 => 'دووەم', 3 => 'سێیەم', 4 => 'چوارەم', 5 => 'پێنجەم'];
+                    $lbl = $r > 0 ? $wMap[$r] : trim((string) preg_replace('/^قۆناغی\s+/u', '', $t));
+                    $dept = trim((string) ($col['department_label'] ?? ''));
+                    if ($dept !== '' && !in_array($dept, ['کۆمپیوتەر', 'زانستی کۆمپیوتەر', 'ئاسایشی سایبەری', 'سایبەر', 'زیرەکی دەستکرد', 'ژیری دەستکرد', 'ژمێریاری و کارگێڕی', 'کارگێڕی'], true)) {
+                        $cleanDept = trim((string) preg_replace('/\s*[-–]\s*(بەیانی|ئێوارە)\s*$/u', '', $dept));
+                        if ($cleanDept !== '') $lbl .= ' - ' . $cleanDept;
+                    }
+                    if (str_contains(mb_strtolower($dept . ' ' . $t), 'بەیانی')) {
+                        $lbl .= ' / بەیانی';
+                    }
+                    if ($lbl !== '' && !isset($seenCoverGrades[$lbl])) {
+                        $seenCoverGrades[$lbl] = true;
+                        $coverGrades[] = $lbl;
+                    }
+                }
+            }
+            $hasCover = !empty($coverGrades);
+            $coverYear = '';
+            if (preg_match('/[٠-٩0-9]{4}\s*[-–—]\s*[٠-٩0-9]{4}/u', (string) $schedule->title, $ym)) {
+                $coverYear = trim($ym[0]);
+            }
         @endphp
-        @if($isWord && !$loop->first)
+        @if($hasCover)
+            @php
+                $coverJoined = count($coverGrades) === 1
+                    ? $coverGrades[0]
+                    : (count($coverGrades) === 2
+                        ? ($coverGrades[0] . ' و ' . $coverGrades[1])
+                        : (implode('، ', array_slice($coverGrades, 0, -1)) . ' و ' . end($coverGrades)));
+                $isSecondSlot = ((int) ($page['slot_index'] ?? 0)) % 2 === 1;
+                $stageBg = $isSecondSlot ? '#1e4b7a' : '#335224';
+                $timeBg = $isSecondSlot ? '#d6e2f0' : '#cee5c1';
+            @endphp
+            @if($isWord && !$loop->first)
+                <p style="margin: 0; padding: 0; font-size: 1pt; line-height: 1pt;"><br clear="all" style="mso-special-character: line-break; page-break-before: always;" /></p>
+            @endif
+            <div class="log-page @if(!$isWord && !$loop->first) log-page-break @endif" style="display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; min-height: 274mm; padding: 6mm 10mm; background-color: #ffffff; border: 2pt solid #1e3a5f; border-radius: 4px; outline: 1pt solid #94a3b8; outline-offset: -4mm;">
+                <img src="{{ asset('images/logo/images.png') }}" alt="Logo" style="width: 310px; height: 310px; object-fit: contain; margin: 0 auto 14px auto;" />
+                <div style="width: 84%; margin: 0 auto 4px auto; background-color: #d6e2f0; color: #1e3a5f; font-size: 16.5pt; padding: 6px 12px; border: 0.75pt solid #cbd5e1;">{{ $schedule->institute_name }}</div>
+                <div style="width: 84%; margin: 0 auto 4px auto; background-color: #dff0d8; color: #3a6b2a; font-size: 16.5pt; padding: 6px 12px; border: 0.75pt solid #cbd5e1;">تاقیکردنەوەی تیۆری نیوەی وەرزی یەکەم</div>
+                @if($coverYear !== '')
+                <div style="width: 84%; margin: 0 auto 4px auto; background-color: #fff2cc; color: #7a5612; font-size: 16.5pt; padding: 6px 12px; border: 0.75pt solid #cbd5e1;">{{ $coverYear }}</div>
+                @endif
+                <div style="width: 84%; margin: 0 auto 4px auto; background-color: #e5e7eb; color: #374151; font-size: 16pt; padding: 6px 12px; border: 0.75pt solid #cbd5e1;">پێدان و وەرگرتنەوەی دەفتەر بە مامۆستای چاودێر</div>
+                <div style="width: 84%; margin: 0 auto 4px auto; background-color: {{ $stageBg }}; color: #ffffff; font-size: 17pt; padding: 7px 12px; border: 0.75pt solid #cbd5e1;">قۆناغی ({{ $coverJoined }})</div>
+                @if(!empty($page['time']))
+                <div style="width: 84%; margin: 0 auto; background-color: {{ $timeBg }}; color: #0f172a; font-size: 17pt; padding: 7px 12px; border: 0.75pt solid #cbd5e1;">کاتژمێر &nbsp;&nbsp; {{ $page['time'] }}</div>
+                @endif
+            </div>
+        @endif
+        @if($isWord && (!$loop->first || $hasCover))
             <p style="margin: 0; padding: 0; font-size: 1pt; line-height: 1pt;"><br clear="all" style="mso-special-character: line-break; page-break-before: always;" /></p>
         @endif
-        <div class="log-page @if(!$isWord && !$loop->first) log-page-break @endif">
+        <div class="log-page @if(!$isWord && (!$loop->first || $hasCover)) log-page-break @endif">
             <table class="header-table" dir="rtl">
                 <tr>
                     @if(!$isWord)

@@ -216,6 +216,7 @@ class ExamScheduleController extends Controller
         return view('print.exam_booklet_log_print', [
             'schedule' => $examSchedule,
             'pages' => $pages,
+            'columnsByGrade' => $this->indexScheduleColumns($examSchedule),
             'isWord' => false,
         ]);
     }
@@ -232,6 +233,15 @@ class ExamScheduleController extends Controller
         $binary = $this->wordExporter->exportBookletLogDocx($examSchedule, $pages);
 
         return $this->docxResponse($binary, 'booklet-log-' . $examSchedule->id . $suffix . '.docx');
+    }
+
+    private function indexScheduleColumns(ExamSchedule $examSchedule): array
+    {
+        $map = [];
+        foreach ($examSchedule->schedule_data['columns'] ?? [] as $col) {
+            $map[(int) ($col['grade_id'] ?? 0)] = $col;
+        }
+        return $map;
     }
 
     public function printTeacherBookletLog(ExamSchedule $examSchedule)

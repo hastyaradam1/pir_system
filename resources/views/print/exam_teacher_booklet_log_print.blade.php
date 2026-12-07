@@ -332,6 +332,24 @@
         </div>
         @endif
 
+        @php
+            $coverYear = '';
+            if (preg_match('/[٠-٩0-9]{4}\s*[-–—]\s*[٠-٩0-9]{4}/u', (string) $schedule->title, $ym)) {
+                $coverYear = trim($ym[0]);
+            }
+        @endphp
+        @if(!empty($pages))
+            <div class="log-page" style="display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; min-height: 186mm; padding: 5mm 10mm; background-color: #ffffff; border: 2pt solid #1e3a5f; border-radius: 4px; outline: 1pt solid #94a3b8; outline-offset: -3mm;">
+                <img src="{{ asset('images/logo/images.png') }}" alt="Logo" style="width: 280px; height: 280px; object-fit: contain; margin: 0 auto 8px auto;" />
+                <div style="width: 72%; margin: 0 auto 3px auto; background-color: #d6e2f0; color: #1e3a5f; font-size: 14.5pt; padding: 4px 12px; border: 0.75pt solid #cbd5e1;">{{ $schedule->institute_name }}</div>
+                <div style="width: 72%; margin: 0 auto 3px auto; background-color: #dff0d8; color: #3a6b2a; font-size: 14.5pt; padding: 4px 12px; border: 0.75pt solid #cbd5e1;">تاقیـکـردنــەوەی تیۆری نیوەی وەرزی یەکەم</div>
+                @if($coverYear !== '')
+                <div style="width: 72%; margin: 0 auto 3px auto; background-color: #fff2cc; color: #7a5612; font-size: 14.5pt; padding: 4px 12px; border: 0.75pt solid #cbd5e1;">{{ $coverYear }}</div>
+                @endif
+                <div style="width: 72%; margin: 0 auto; background-color: #e5e7eb; color: #1e3a5f; font-size: 14.5pt; padding: 5px 12px; border: 0.75pt solid #cbd5e1;">پێدان و وەرگرتنەوەی دەفتەر بە مامۆستای بابەت</div>
+            </div>
+        @endif
+
         @forelse($pages as $pIdx => $page)
         @php
             $entries = $page['entries'] ?? [];
@@ -343,10 +361,10 @@
                 ? ($entryCount <= 8 ? 10.5 : ($entryCount <= 11 ? 9.5 : 8.5))
                 : ($entryCount <= 8 ? 11.5 : ($entryCount <= 11 ? 10.5 : 9.5));
         @endphp
-        @if($isWord && !$loop->first)
+        @if($isWord)
             <p style="margin: 0; padding: 0; font-size: 1pt; line-height: 1pt;"><br clear="all" style="mso-special-character: line-break; page-break-before: always;" /></p>
         @endif
-        <div class="log-page @if(!$isWord && !$loop->first) log-page-break @endif">
+        <div class="log-page @if(!$isWord) log-page-break @endif">
             <table class="header-table" dir="rtl">
                 <tr>
                     @if(!$isWord)

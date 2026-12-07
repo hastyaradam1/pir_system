@@ -416,8 +416,17 @@ class ExamWordExportService
         $thH = 540;
         $availBase = $targetH - $docHeaderH - $barH - $thH;
 
+        $columnsByGrade = [];
+        foreach ($schedule->schedule_data['columns'] ?? [] as $col) {
+            $columnsByGrade[(int) ($col['grade_id'] ?? 0)] = $col;
+        }
+
         $body = '';
         foreach ($pages as $pIdx => $page) {
+            $coverBlock = $this->buildBookletCoverPageDocx($schedule, $page, $columnsByGrade, $pIdx > 0);
+            $body .= $coverBlock['xml'];
+            $tablePageBreak = $coverBlock['has_cover'];
+
             $sectorRows = $page['rows'] ?? [];
             $defaultLines = !empty($page['subject_lines']) ? $page['subject_lines'] : [['subject' => '—', 'stage' => '—']];
 
@@ -441,7 +450,7 @@ class ExamWordExportService
                 ['text' => (string) $schedule->institute_name, 'size' => 14.5, 'line' => 340, 'after' => 15, 'color' => '1E3A5F'],
                 ['text' => 'تۆماری پێدان و وەرگرتنەوەی دەفتەر لە م.چاودێر – کاتژمێر ( ' . ($page['time'] ?? '') . ' )', 'size' => 11.0, 'line' => 260, 'after' => 15, 'color' => '0F172A'],
                 ['text' => (string) $schedule->title, 'size' => 9.5, 'line' => 230, 'after' => 60, 'color' => '475569', 'borderBottom' => '1E3A5F'],
-            ], $pIdx > 0);
+            ], $tablePageBreak);
 
             $rowsXml = '';
 
@@ -553,6 +562,10 @@ class ExamWordExportService
         $availBase = $targetH - $docHeaderH - $thH;
 
         $body = '';
+        if (!empty($pages)) {
+            $body .= $this->buildTeacherBookletCoverPageDocx($schedule);
+        }
+
         foreach ($pages as $pIdx => $page) {
             $entries = $page['entries'] ?? [];
             $entryCount = max(1, count($entries));
@@ -567,7 +580,7 @@ class ExamWordExportService
                 ['text' => (string) $schedule->institute_name, 'size' => 15.0, 'line' => 350, 'after' => 15, 'color' => '1E3A5F'],
                 ['text' => (string) $schedule->title, 'size' => 10.5, 'line' => 240, 'after' => 15, 'color' => '475569'],
                 ['text' => 'تۆماری پێدان و وەرگرتنەوەی دەفتەر بەمامۆستای وانە', 'size' => 12.0, 'line' => 260, 'after' => 60, 'color' => '0F172A', 'borderBottom' => '1E3A5F'],
-            ], $pIdx > 0);
+            ], true);
 
             $rowsXml = '';
             $hCells = [
@@ -644,6 +657,54 @@ class ExamWordExportService
         }
 
         return $this->buildDocx($body, self::A4_H, self::A4_W, true, self::MARGIN);
+    }
+
+    private function buildTeacherBookletCoverPageDocx(ExamSchedule $schedule): string
+    {
+        $contentW = self::A4_H - (2 * self::MARGIN);
+        $coverFrameH = self::A4_W - (2 * self::MARGIN) - 240;
+        $yearText = $this->extractAcademicYearText((string) $schedule->title);
+
+        $logoRel = $this->registerLogoRelationship($schedule);
+        $logoXml = $this->logoParagraphXml($logoRel, 290, 290, 0, 60);
+
+        $bandWidth = (int) round($contentW * 0.72);
+        $bands = [
+            ['text' => (string) $schedule->institute_name, 'fill' => 'D6E2F0', 'color' => '1E3A5F', 'size' => 14.5, 'line' => 310, 'padV' => 55],
+            ['text' => 'تاقیـکـردنــەوەی تیۆری نیوەی وەرزی یەکەم', 'fill' => 'DFF0D8', 'color' => '3A6B2A', 'size' => 14.5, 'line' => 310, 'padV' => 55],
+        ];
+        if ($yearText !== '') {
+            $bands[] = ['text' => $yearText, 'fill' => 'FFF2CC', 'color' => '7A5612', 'size' => 14.5, 'line' => 310, 'padV' => 55];
+        }
+        $bands[] = ['text' => 'پێدان و وەرگرتنەوەی دەفتەر بە مامۆستای بابەت', 'fill' => 'E5E7EB', 'color' => '1E3A5F', 'size' => 14.5, 'line' => 310, 'padV' => 60];
+
+        $bandRowsXml = '';
+        foreach ($bands as $b) {
+            $p = $this->pXml($b['text'], [
+                'size' => $b['size'],
+                'line' => $b['line'],
+                'color' => $b['color'],
+                'align' => 'center',
+            ]);
+            $c = $this->cellXml($p, $bandWidth, [
+                'fill' => $b['fill'],
+                'padV' => $b['padV'],
+                'padH' => 120,
+                'valign' => 'center',
+            ]);
+            $bandRowsXml .= $this->trXml([$c], $b['line'] + (2 * $b['padV']) + 20, false, true);
+        }
+
+        $bandsTableXml = $this->centeredTableXml([$bandWidth], $bandRowsXml, '94A3B8', 'CBD5E1');
+        $frameInnerXml = $logoXml . $bandsTableXml;
+        $frameCell = $this->cellXml($frameInnerXml, $contentW, [
+            'fill' => 'FFFFFF',
+            'padV' => 60,
+            'padH' => 140,
+            'valign' => 'center',
+        ]);
+
+        return $this->tableXml([$contentW], $this->trXml([$frameCell], $coverFrameH, false, true), '1E3A5F', '1E3A5F');
     }
 
     /**
@@ -803,6 +864,17 @@ class ExamWordExportService
         $availBase = $targetH - $docHeaderH - $barH - $thH;
 
         $body = '';
+        if (!empty($pages)) {
+            $coverPage = $pages[0];
+            foreach ($pages as $p) {
+                if (!empty($p['time']) && ((int) ($p['slot_index'] ?? 0)) % 2 === 1) {
+                    $coverPage = $p;
+                    break;
+                }
+            }
+            $body .= $this->buildStudentAbsenceCoverPageDocx($schedule, $coverPage);
+        }
+
         foreach ($pages as $pIdx => $page) {
             $sectorRows = $page['rows'] ?? [];
             $defaultLines = !empty($page['subject_lines']) ? $page['subject_lines'] : [['subject' => '—', 'stage' => '—']];
@@ -834,7 +906,7 @@ class ExamWordExportService
                 ['text' => (string) $schedule->institute_name, 'size' => 14.5, 'line' => 340, 'after' => 15, 'color' => '1E3A5F'],
                 ['text' => $subtitle, 'size' => 11.0, 'line' => 260, 'after' => 15, 'color' => '0F172A'],
                 ['text' => (string) $schedule->title, 'size' => 9.5, 'line' => 230, 'after' => 60, 'color' => '475569', 'borderBottom' => '1E3A5F'],
-            ], $pIdx > 0);
+            ], true);
 
             $rowsXml = '';
 
@@ -914,6 +986,67 @@ class ExamWordExportService
         }
 
         return $this->buildDocx($body, self::A4_W, self::A4_H, false, self::MARGIN);
+    }
+
+    private function buildStudentAbsenceCoverPageDocx(ExamSchedule $schedule, array $firstPage): string
+    {
+        $margin = 280;
+        $contentW = self::A4_W - (2 * $margin);
+        $coverFrameH = self::A4_H - (2 * $margin) - 240;
+
+        $yearText = $this->extractAcademicYearText((string) $schedule->title);
+        $stagesSummary = trim((string) ($firstPage['stages_summary'] ?? ''));
+        $timeRaw = trim((string) ($firstPage['time'] ?? ''));
+        $isSecondSlot = ((int) ($firstPage['slot_index'] ?? 0)) % 2 === 1;
+        $stageBandFill = $isSecondSlot ? '1E3A5F' : '335224';
+        $timeBandFill = $isSecondSlot ? 'C9DCBE' : 'CEE5C1';
+
+        $logoRel = $this->registerLogoRelationship($schedule);
+        $logoXml = $this->logoParagraphXml($logoRel, 330, 330, 0, 120);
+
+        $bandWidth = (int) round($contentW * 0.84);
+        $bands = [
+            ['text' => (string) $schedule->institute_name, 'fill' => 'D6E2F0', 'color' => '1E3A5F', 'size' => 18.0, 'line' => 410, 'padV' => 100],
+            ['text' => 'تاقیـکـردنــەوەی تیۆری نیوەی وەرزی یەکەم', 'fill' => 'DFF0D8', 'color' => '3A6B2A', 'size' => 18.0, 'line' => 410, 'padV' => 100],
+        ];
+        if ($yearText !== '') {
+            $bands[] = ['text' => $yearText, 'fill' => 'FFF2CC', 'color' => '7A5612', 'size' => 18.0, 'line' => 410, 'padV' => 100];
+        }
+        $bands[] = ['text' => 'تۆماری نەهاتنی خوێندکاران', 'fill' => 'D8DEE6', 'color' => '374151', 'size' => 17.5, 'line' => 400, 'padV' => 100];
+        if ($stagesSummary !== '') {
+            $bands[] = ['text' => 'قۆناغی (' . $stagesSummary . ')', 'fill' => $stageBandFill, 'color' => 'FFFFFF', 'size' => 18.5, 'line' => 420, 'padV' => 110];
+        }
+        if ($timeRaw !== '') {
+            $bands[] = ['text' => 'کاتژمێر   ' . $timeRaw, 'fill' => $timeBandFill, 'color' => '0F172A', 'size' => 18.5, 'line' => 420, 'padV' => 110];
+        }
+
+        $bandRowsXml = '';
+        foreach ($bands as $b) {
+            $p = $this->pXml($b['text'], [
+                'size' => $b['size'],
+                'line' => $b['line'],
+                'color' => $b['color'],
+                'align' => 'center',
+            ]);
+            $c = $this->cellXml($p, $bandWidth, [
+                'fill' => $b['fill'],
+                'padV' => $b['padV'],
+                'padH' => 150,
+                'valign' => 'center',
+            ]);
+            $bandRowsXml .= $this->trXml([$c], $b['line'] + (2 * $b['padV']) + 30, false, true);
+        }
+
+        $bandsTableXml = $this->centeredTableXml([$bandWidth], $bandRowsXml, '94A3B8', 'CBD5E1');
+        $frameInnerXml = $logoXml . $bandsTableXml;
+        $frameCell = $this->cellXml($frameInnerXml, $contentW, [
+            'fill' => 'FFFFFF',
+            'padV' => 120,
+            'padH' => 180,
+            'valign' => 'center',
+        ]);
+
+        return $this->tableXml([$contentW], $this->trXml([$frameCell], $coverFrameH, false, true), '1E3A5F', '1E3A5F');
     }
 
     /**
@@ -1033,6 +1166,211 @@ class ExamWordExportService
         return $this->buildDocx($body, self::A4_H, self::A4_W, true, $margin);
     }
 
+    private function buildBookletCoverPageDocx(ExamSchedule $schedule, array $page, array $columnsByGrade, bool $pageBreakBefore): array
+    {
+        $examRow = $page['exam_row'] ?? null;
+        if (!$examRow || empty($examRow['cells'])) {
+            return ['xml' => '', 'has_cover' => false];
+        }
+
+        $gradeIds = array_map('intval', $page['grade_ids'] ?? []);
+        $stageLabels = [];
+        $seenLabels = [];
+        foreach ($gradeIds as $gId) {
+            if (empty($examRow['cells'][(string) $gId]['subjects'])) {
+                continue;
+            }
+            $col = $columnsByGrade[$gId] ?? null;
+            $lbl = $this->formatCoverStageLabel($col);
+            if ($lbl !== '' && !isset($seenLabels[$lbl])) {
+                $seenLabels[$lbl] = true;
+                $stageLabels[] = $lbl;
+            }
+        }
+
+        if (empty($stageLabels)) {
+            return ['xml' => '', 'has_cover' => false];
+        }
+
+        $timeRaw = trim((string) ($page['time'] ?? ''));
+        $timeText = $timeRaw !== '' ? ('کاتژمێر   ' . $timeRaw) : '';
+        $yearText = $this->extractAcademicYearText((string) $schedule->title);
+        $hasYear = $yearText !== '';
+
+        $margin = 280;
+        $contentW = self::A4_W - (2 * $margin);
+        $coverFrameH = self::A4_H - (2 * $margin) - 240;
+
+        $xml = '';
+        if ($pageBreakBefore) {
+            $xml .= '<w:p><w:pPr><w:pageBreakBefore/><w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>';
+        }
+
+        $logoRel = $this->registerLogoRelationship($schedule);
+        $logoXml = $this->logoParagraphXml($logoRel, 320, 320, 0, 120);
+
+        $isSecondSlot = ((int) ($page['slot_index'] ?? 0)) % 2 === 1;
+        $stageBandFill = $isSecondSlot ? '1E4B7A' : '335224';
+        $timeBandFill = $isSecondSlot ? 'D6E2F0' : 'CEE5C1';
+
+        $bandWidth = (int) round($contentW * 0.84);
+        $bands = [
+            ['text' => (string) $schedule->institute_name, 'fill' => 'D6E2F0', 'color' => '1E3A5F', 'size' => 17.5, 'line' => 400, 'padV' => 95],
+            ['text' => 'تاقیکردنەوەی تیۆری نیوەی وەرزی یەکەم', 'fill' => 'DFF0D8', 'color' => '3A6B2A', 'size' => 17.5, 'line' => 400, 'padV' => 95],
+        ];
+        if ($hasYear) {
+            $bands[] = ['text' => $yearText, 'fill' => 'FFF2CC', 'color' => '7A5612', 'size' => 17.5, 'line' => 400, 'padV' => 95];
+        }
+        $bands[] = ['text' => 'پێدان و وەرگرتنەوەی دەفتەر بە مامۆستای چاودێر', 'fill' => 'E5E7EB', 'color' => '374151', 'size' => 17.0, 'line' => 390, 'padV' => 95];
+        $bands[] = ['text' => 'قۆناغی (' . $this->joinKurdishList($stageLabels) . ')', 'fill' => $stageBandFill, 'color' => 'FFFFFF', 'size' => 18.0, 'line' => 410, 'padV' => 105];
+        if ($timeText !== '') {
+            $bands[] = ['text' => $timeText, 'fill' => $timeBandFill, 'color' => '0F172A', 'size' => 18.0, 'line' => 410, 'padV' => 105];
+        }
+
+        $bandRowsXml = '';
+        foreach ($bands as $b) {
+            $p = $this->pXml($b['text'], [
+                'size' => $b['size'],
+                'line' => $b['line'],
+                'color' => $b['color'],
+                'align' => 'center',
+            ]);
+            $c = $this->cellXml($p, $bandWidth, [
+                'fill' => $b['fill'],
+                'padV' => $b['padV'],
+                'padH' => 150,
+                'valign' => 'center',
+            ]);
+            $bandRowsXml .= $this->trXml([$c], $b['line'] + (2 * $b['padV']) + 30, false, true);
+        }
+
+        $bandsTableXml = $this->centeredTableXml([$bandWidth], $bandRowsXml, '94A3B8', 'CBD5E1');
+        $frameInnerXml = $logoXml . $bandsTableXml;
+        $frameCell = $this->cellXml($frameInnerXml, $contentW, [
+            'fill' => 'FFFFFF',
+            'padV' => 120,
+            'padH' => 180,
+            'valign' => 'center',
+        ]);
+        $xml .= $this->tableXml([$contentW], $this->trXml([$frameCell], $coverFrameH, false, true), '1E3A5F', '1E3A5F');
+
+        return ['xml' => $xml, 'has_cover' => true];
+    }
+
+    private function formatCoverStageLabel(?array $col): string
+    {
+        if (!$col) {
+            return '';
+        }
+        $text = trim((string) (($col['stage_title'] ?? '') . ' ' . ($col['class_name'] ?? '')));
+        $rank = 0;
+        if (str_contains($text, 'یەکەم') || preg_match('/\b1\b|١/u', $text)) $rank = 1;
+        elseif (str_contains($text, 'دووەم') || preg_match('/\b2\b|٢/u', $text)) $rank = 2;
+        elseif (str_contains($text, 'سێیەم') || preg_match('/\b3\b|٣/u', $text)) $rank = 3;
+        elseif (str_contains($text, 'چوارەم') || preg_match('/\b4\b|٤/u', $text)) $rank = 4;
+        elseif (str_contains($text, 'پێنجەم') || preg_match('/\b5\b|٥/u', $text)) $rank = 5;
+
+        $base = $rank > 0 ? $this->coverRankToWord($rank) : $this->normalizeInlineText((string) preg_replace('/^قۆناغی\s+/u', '', $text));
+        if ($base === '') {
+            return '';
+        }
+
+        $dept = $this->normalizeInlineText((string) ($col['department_label'] ?? ''));
+        $isMorning = str_contains(mb_strtolower($dept . ' ' . $text), 'بەیانی') || str_contains(mb_strtolower($dept . ' ' . $text), 'morning');
+        if ($dept !== '' && !in_array($dept, ['کۆمپیوتەر', 'زانستی کۆمپیوتەر', 'ئاسایشی سایبەری', 'سایبەر', 'زیرەکی دەستکرد', 'ژیری دەستکرد', 'ژمێریاری و کارگێڕی', 'کارگێڕی'], true)) {
+            $cleanDept = trim((string) preg_replace('/\s*[-–]\s*(بەیانی|ئێوارە)\s*$/u', '', $dept));
+            if ($cleanDept !== '') {
+                $base .= ' - ' . $cleanDept;
+            }
+        }
+        if ($isMorning) {
+            $base .= ' / بەیانی';
+        }
+        return $base;
+    }
+
+    private function coverRankToWord(int $rank): string
+    {
+        return match ($rank) {
+            1 => 'یەکەم',
+            2 => 'دووەم',
+            3 => 'سێیەم',
+            4 => 'چوارەم',
+            5 => 'پێنجەم',
+            default => '',
+        };
+    }
+
+    private function joinKurdishList(array $items): string
+    {
+        $items = array_values(array_filter($items, fn ($v) => trim((string) $v) !== ''));
+        $cnt = count($items);
+        if ($cnt === 0) return '';
+        if ($cnt === 1) return $items[0];
+        if ($cnt === 2) return $items[0] . ' و ' . $items[1];
+        $last = array_pop($items);
+        return implode('، ', $items) . ' و ' . $last;
+    }
+
+    private function extractAcademicYearText(string $title): string
+    {
+        if (preg_match('/[٠-٩0-9]{4}\s*[-–—]\s*[٠-٩0-9]{4}/u', $title, $m)) {
+            return trim($m[0]);
+        }
+        return '';
+    }
+
+    /** @var array<string, array{id: string, path: string, target: string}> */
+    private array $pendingDocxMedia = [];
+
+    private function registerLogoRelationship(ExamSchedule $schedule): ?array
+    {
+        $logoPath = public_path('images/logo/images.png');
+        if (!is_file($logoPath)) {
+            return null;
+        }
+        $key = 'sched_' . ($schedule->id ?? '0') . '_logo';
+        if (!isset($this->pendingDocxMedia[$key])) {
+            $relNum = count($this->pendingDocxMedia) + 3;
+            $this->pendingDocxMedia[$key] = [
+                'id' => 'rId' . $relNum,
+                'path' => $logoPath,
+                'target' => 'media/logo_cover.png',
+            ];
+        }
+        return $this->pendingDocxMedia[$key];
+    }
+
+    private function logoParagraphXml(?array $media, int $widthMm, int $heightMm, int $spaceBefore = 0, int $spaceAfter = 0): string
+    {
+        if (!$media) {
+            return '';
+        }
+        $cx = (int) round($widthMm * 36000);
+        $cy = (int) round($heightMm * 36000);
+        $rId = $media['id'];
+
+        $drawing = '<w:drawing>'
+            . '<wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">'
+            . '<wp:extent cx="' . $cx . '" cy="' . $cy . '"/>'
+            . '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+            . '<wp:docPr id="1" name="Logo"/>'
+            . '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/></wp:cNvGraphicFramePr>'
+            . '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            . '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+            . '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+            . '<pic:nvPicPr><pic:cNvPr id="0" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+            . '<pic:blipFill><a:blip r:embed="' . $rId . '" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+            . '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' . $cx . '" cy="' . $cy . '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
+            . '</pic:pic>'
+            . '</a:graphicData>'
+            . '</a:graphic>'
+            . '</wp:inline>'
+            . '</w:drawing>';
+
+        return '<w:p><w:pPr><w:bidi/><w:spacing w:before="' . $spaceBefore . '" w:after="' . $spaceAfter . '" w:line="' . ($cy / 12700 + 80) . '" w:lineRule="exact"/><w:jc w:val="center"/></w:pPr><w:r>' . $drawing . '</w:r></w:p>';
+    }
+
     private function tintHex(string $hex, float $factor): string
     {
         $clean = $this->cleanHex($hex, 'F8FAFC');
@@ -1054,6 +1392,12 @@ class ExamWordExportService
     // =========================================================================
     // Exact Text-to-Box Sizing Helpers
     // =========================================================================
+
+    private function centeredTableXml(array $colWidths, string $rowsXml, string $outerBorder = '1E3A5F', string $innerBorder = '374151'): string
+    {
+        $raw = $this->tableXml($colWidths, $rowsXml, $outerBorder, $innerBorder);
+        return str_replace('<w:tblPr>', '<w:tblPr><w:jc w:val="center"/>', $raw);
+    }
 
     /**
      * Fit text cleanly inside a fixed-width, fixed-height cell without vertical clipping.
@@ -1436,6 +1780,7 @@ class ExamWordExportService
             . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             . '<Default Extension="xml" ContentType="application/xml"/>'
+            . '<Default Extension="png" ContentType="image/png"/>'
             . '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
             . '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
             . '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
@@ -1446,10 +1791,16 @@ class ExamWordExportService
             . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
             . '</Relationships>';
 
+        $extraRels = '';
+        foreach ($this->pendingDocxMedia as $m) {
+            $extraRels .= '<Relationship Id="' . $m['id'] . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="' . $m['target'] . '"/>';
+        }
+
         $docRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
             . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
             . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>'
+            . $extraRels
             . '</Relationships>';
 
         $tmpFile = tempnam(sys_get_temp_dir(), 'docx_');
@@ -1469,6 +1820,12 @@ class ExamWordExportService
         $zip->addFromString('word/styles.xml', $stylesXml);
         $zip->addFromString('word/settings.xml', $settingsXml);
         $zip->addFromString('word/_rels/document.xml.rels', $docRelsXml);
+        foreach ($this->pendingDocxMedia as $m) {
+            if (is_file($m['path'])) {
+                $zip->addFromString('word/' . $m['target'], (string) file_get_contents($m['path']));
+            }
+        }
+        $this->pendingDocxMedia = [];
         $zip->close();
 
         $binary = (string) file_get_contents($tmpFile);
