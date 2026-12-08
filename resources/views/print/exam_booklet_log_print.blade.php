@@ -376,6 +376,14 @@
                         : (str_contains($t, 'پێنجەم') || preg_match('/\b5\b|٥/u', $t) ? 5 : 0))));
                     $wMap = [1 => 'یەکەم', 2 => 'دووەم', 3 => 'سێیەم', 4 => 'چوارەم', 5 => 'پێنجەم'];
                     $lbl = $r > 0 ? $wMap[$r] : trim((string) preg_replace('/^قۆناغی\s+/u', '', $t));
+                    $tl = mb_strtolower($t);
+                    if (str_contains($tl, 'پڕۆگرام') || str_contains($tl, 'پرۆگرام') || str_contains($tl, 'بەرنامەسازی') || str_contains($tl, 'program') || str_contains($tl, 'software')) {
+                        $lbl .= 'ی پڕۆگرام';
+                    } elseif (str_contains($tl, 'نێتۆرک') || str_contains($tl, 'نێتوۆرک') || str_contains($tl, 'نیتۆرک') || str_contains($tl, 'نێتۆڕک') || str_contains($tl, 'network')) {
+                        $lbl .= 'ی نێتۆرک';
+                    } elseif (str_contains($tl, 'وێب') || str_contains($tl, 'ویب') || preg_match('/\bweb\b/u', $tl)) {
+                        $lbl .= 'ی وێب';
+                    }
                     $dept = trim((string) ($col['department_label'] ?? ''));
                     if ($dept !== '' && !in_array($dept, ['کۆمپیوتەر', 'زانستی کۆمپیوتەر', 'ئاسایشی سایبەری', 'سایبەر', 'زیرەکی دەستکرد', 'ژیری دەستکرد', 'ژمێریاری و کارگێڕی', 'کارگێڕی'], true)) {
                         $cleanDept = trim((string) preg_replace('/\s*[-–]\s*(بەیانی|ئێوارە)\s*$/u', '', $dept));

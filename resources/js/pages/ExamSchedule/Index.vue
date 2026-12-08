@@ -2083,8 +2083,14 @@ const formatShortGradeTag = (col) => {
     suffix = 'سایبەر'
   } else if (raw.includes('ژیری') || raw.includes('زیرەکی') || raw.includes('دەستکرد') || raw.includes('ده‌ستکرد') || /\bai\b/.test(raw)) {
     suffix = 'ژیری'
-  } else if (raw.includes('کارگێڕی') || raw.includes('کارگیری') || raw.includes('ژمێریاری') || raw.includes('accounting') || raw.includes('admin')) {
+  } else if (raw.includes('کارگێڕی') || raw.includes('کارگێری') || raw.includes('کارگیری') || raw.includes('ژمێریاری') || raw.includes('accounting') || raw.includes('admin')) {
     suffix = 'کارگێڕی'
+  } else if (raw.includes('پڕۆگرام') || raw.includes('پرۆگرام') || raw.includes('بەرنامەسازی') || raw.includes('software') || raw.includes('program')) {
+    suffix = 'پڕۆگرام'
+  } else if (raw.includes('نێتۆرک') || raw.includes('نێتوۆرک') || raw.includes('نیتۆرک') || raw.includes('نێتۆڕک') || raw.includes('network')) {
+    suffix = 'نێتۆرک'
+  } else if (raw.includes('وێب') || raw.includes('ویب') || /\bweb\b/.test(raw)) {
+    suffix = 'وێب'
   }
 
   return stageNum ? `${stageNum}${suffix}` : (col.stage_title || col.class_name || '—')

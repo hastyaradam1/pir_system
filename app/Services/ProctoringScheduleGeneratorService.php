@@ -687,10 +687,35 @@ class ProctoringScheduleGeneratorService
                 $slotStageTotals[$rank] = ($slotStageTotals[$rank] ?? 0) + 1;
             }
 
-            // Build Kurdish stages summary for headers (e.g. "یەکەم و چوارەم")
-            $stageRanks = array_values(array_filter(array_keys($slotStageTotals), fn ($r) => $r > 0));
-            sort($stageRanks);
-            $stageWords = array_values(array_filter(array_map(fn ($r) => $this->stageRankToKurdishWord((int) $r), $stageRanks)));
+            // Build Kurdish stages summary for headers (e.g. "یەکەم و چوارەمی پڕۆگرام")
+            $stageGradesByRank = [];
+            foreach ($gradeIds as $gId) {
+                $col = $columnsByGrade[$gId] ?? null;
+                $rank = $this->inferStageRank($col);
+                if ($rank > 0) {
+                    $stageGradesByRank[$rank][] = $col;
+                }
+            }
+            ksort($stageGradesByRank);
+            $stageWords = [];
+            foreach ($stageGradesByRank as $r => $rankCols) {
+                $baseWord = $this->stageRankToKurdishWord((int) $r);
+                if ($baseWord === '') {
+                    continue;
+                }
+                $branchLabels = [];
+                foreach ($rankCols as $rc) {
+                    $suf = $this->shortDepartmentSuffix($rc);
+                    if ($suf !== '' && !in_array($suf, $branchLabels, true)) {
+                        $branchLabels[] = $suf;
+                    }
+                }
+                if (count($rankCols) === 1 && count($branchLabels) === 1) {
+                    $stageWords[] = $baseWord . 'ی ' . $branchLabels[0];
+                } else {
+                    $stageWords[] = $baseWord;
+                }
+            }
             $stagesSummary = '';
             $swCount = count($stageWords);
             if ($swCount === 1) {
@@ -853,8 +878,8 @@ class ProctoringScheduleGeneratorService
             foreach ($uniqueSubjects as $u) {
                 if ($stageRank <= 0) {
                     $stageDisplay = '—';
-                } elseif (count($uniqueSubjects) === 1 && $u['count'] >= $totalInStage) {
-                    // All departments of this stage share this exact exam -> just show stage number (e.g. ١)
+                } elseif ($totalInStage > 1 && count($uniqueSubjects) === 1 && $u['count'] >= $totalInStage) {
+                    // All multiple departments of this stage share this exact exam -> just show stage number (e.g. ١)
                     $stageDisplay = $stageNum;
                 } else {
                     $tags = array_map(fn ($suf) => $stageNum . $suf, $u['suffixes']);
@@ -897,6 +922,7 @@ class ProctoringScheduleGeneratorService
         }
         if (
             str_contains($raw, 'کارگێڕی')
+            || str_contains($raw, 'کارگێری')
             || str_contains($raw, 'کارگیری')
             || str_contains($raw, 'ژمێریاری')
             || str_contains($raw, 'accounting')
@@ -905,15 +931,34 @@ class ProctoringScheduleGeneratorService
             return 'کارگێڕی';
         }
         if (
-            str_contains($raw, 'کۆمپیوتەر')
-            || str_contains($raw, 'کۆمپیوته‌ر')
-            || str_contains($raw, 'پڕۆگرام')
+            str_contains($raw, 'پڕۆگرام')
             || str_contains($raw, 'پرۆگرام')
+            || str_contains($raw, 'بەرنامەسازی')
+            || str_contains($raw, 'software')
+            || str_contains($raw, 'program')
+        ) {
+            return 'پڕۆگرام';
+        }
+        if (
+            str_contains($raw, 'نێتۆرک')
             || str_contains($raw, 'نێتوۆرک')
             || str_contains($raw, 'نیتۆرک')
-            || str_contains($raw, 'computer')
-            || str_contains($raw, 'software')
+            || str_contains($raw, 'نێتۆڕک')
             || str_contains($raw, 'network')
+        ) {
+            return 'نێتۆرک';
+        }
+        if (
+            str_contains($raw, 'وێب')
+            || str_contains($raw, 'ویب')
+            || preg_match('/\bweb\b/u', $raw)
+        ) {
+            return 'وێب';
+        }
+        if (
+            str_contains($raw, 'کۆمپیوتەر')
+            || str_contains($raw, 'کۆمپیوته‌ر')
+            || str_contains($raw, 'computer')
         ) {
             return '';
         }
@@ -1258,7 +1303,7 @@ class ProctoringScheduleGeneratorService
                     $stageWord = $rank > 0 ? $this->stageRankToKurdishWord($rank) : $this->cleanStageTitle($col ?? []);
                     $stageLabel = 'قۆناغی ' . $stageWord;
 
-                    if (($slotStageTotals[$rank] ?? 1) > 1 && $col) {
+                    if ($col) {
                         $deptShort = $this->shortDepartmentSuffix($col);
                         if ($deptShort !== '') {
                             $stageLabel .= ' - ' . $deptShort;

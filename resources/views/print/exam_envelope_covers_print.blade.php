@@ -153,20 +153,23 @@
         }
 
         .fields {
-            margin: 14mm auto 0;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            margin: 6mm auto;
             width: 100%;
-            max-width: 155mm;
+            max-width: 166mm;
         }
 
         .field-row {
+            flex: 1;
             display: grid;
-            grid-template-columns: 34mm 1fr;
+            grid-template-columns: 30mm minmax(0, 1fr);
             align-items: center;
-            min-height: 15mm;
-            padding: 2mm 4mm;
+            padding: 2mm 3mm;
             border-bottom: 1px solid #e2e8f0;
             font-size: 22pt;
-            line-height: 1.35;
+            line-height: normal;
         }
 
         .field-row:last-child {
@@ -177,11 +180,18 @@
             text-align: center;
             color: #0f172a;
             white-space: pre-wrap;
-            overflow-wrap: anywhere;
+            overflow-wrap: break-word;
+            word-break: normal;
+            line-height: normal;
+        }
+
+        .field-value.stage-value {
+            line-height: normal;
         }
 
         .field-label {
-            text-align: right;
+            text-align: left;
+            padding-left: 3mm;
             color: #1e3a5f;
             white-space: nowrap;
         }
@@ -378,7 +388,17 @@
             rows.forEach(([labelText, valueText]) => {
                 const row = el('div', 'field-row');
                 const valNode = el('div', 'field-value', valueText);
-                valNode.dir = 'auto';
+                const isStage = labelText === 'قۆناغ:';
+                valNode.dir = isStage ? 'rtl' : 'auto';
+                if (isStage) {
+                    valNode.classList.add('stage-value');
+                }
+                const strLen = String(valueText).length;
+                if (strLen > 45) {
+                    valNode.style.fontSize = '18pt';
+                } else if (strLen > 32) {
+                    valNode.style.fontSize = '20pt';
+                }
                 markEditable(valNode);
                 const labelNode = el('div', 'field-label', labelText);
                 row.append(labelNode, valNode);

@@ -175,14 +175,14 @@
         }
 
         .cover-institute {
-            font-size: 16.5pt;
+            font-size: 20pt;
             color: var(--accent, #1e3a5f);
             margin: 0;
-            line-height: 1.3;
+            line-height: 1.25;
         }
 
         .cover-schedule-title {
-            font-size: 11.5pt;
+            font-size: 13.5pt;
             color: #475569;
             margin: 2px 0 0;
             line-height: 1.3;
@@ -217,7 +217,7 @@
         }
 
         .cover-sector {
-            font-size: 38pt;
+            font-size: 48pt;
             color: var(--accent, #1e3a5f);
             margin: 0;
             line-height: 1.15;
@@ -230,15 +230,15 @@
             color: var(--accent, #1e3a5f);
             border: 1.2pt solid var(--accent-soft-border, #bfdbfe);
             border-radius: 999px;
-            padding: 4px 26px;
-            font-size: 18pt;
-            line-height: 1.35;
+            padding: 5px 34px;
+            font-size: 23pt;
+            line-height: 1.3;
             margin-bottom: 5mm;
         }
 
         .cover-grades-card {
-            width: 78%;
-            max-width: 195mm;
+            width: 84%;
+            max-width: 215mm;
             background: rgba(255, 255, 255, 0.88);
             border: 1pt solid #cbd5e1;
             border-radius: 8px;
@@ -249,9 +249,9 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 2.5mm 7mm;
+            padding: 3mm 8mm;
             border-bottom: 0.75pt solid #e2e8f0;
-            font-size: 17pt;
+            font-size: 22pt;
             line-height: 1.35;
             color: #0f172a;
         }
@@ -274,8 +274,8 @@
             color: var(--accent, #1e3a5f);
             border: 0.75pt solid var(--accent-soft-border, #bfdbfe);
             border-radius: 6px;
-            padding: 1px 14px;
-            font-size: 15.5pt;
+            padding: 2px 18px;
+            font-size: 20pt;
             white-space: nowrap;
         }
 
@@ -297,25 +297,25 @@
             background: var(--accent, #1e3a5f);
             color: #ffffff;
             border-radius: 8px;
-            padding: 5px 34px;
-            font-size: 19pt;
-            line-height: 1.35;
+            padding: 6px 40px;
+            font-size: 24pt;
+            line-height: 1.3;
         }
 
         /* Dense scaling for sectors with 4+ or 6+ grades */
-        .dense-4 .cover-sector { font-size: 32pt; }
+        .dense-4 .cover-sector { font-size: 40pt; }
         .dense-4 .cover-sector-wrap { margin-bottom: 2.5mm; }
-        .dense-4 .cover-time-pill { font-size: 15.5pt; padding: 3px 22px; margin-bottom: 3.5mm; }
-        .dense-4 .cover-grade-row { font-size: 14.5pt; padding: 1.8mm 6mm; }
-        .dense-4 .grade-count-badge { font-size: 13.5pt; }
-        .dense-4 .cover-total-pill { font-size: 17pt; padding: 4px 28px; }
+        .dense-4 .cover-time-pill { font-size: 19.5pt; padding: 4px 28px; margin-bottom: 3.5mm; }
+        .dense-4 .cover-grade-row { font-size: 18.5pt; padding: 2mm 7mm; }
+        .dense-4 .grade-count-badge { font-size: 17pt; padding: 1px 15px; }
+        .dense-4 .cover-total-pill { font-size: 21pt; padding: 5px 34px; }
 
-        .dense-6 .cover-sector { font-size: 27pt; }
+        .dense-6 .cover-sector { font-size: 33pt; }
         .dense-6 .cover-sector-wrap { margin-bottom: 2mm; }
-        .dense-6 .cover-time-pill { font-size: 14pt; padding: 2px 18px; margin-bottom: 2.5mm; }
-        .dense-6 .cover-grade-row { font-size: 12.5pt; padding: 1.3mm 5mm; }
-        .dense-6 .grade-count-badge { font-size: 12pt; padding: 0 10px; }
-        .dense-6 .cover-total-pill { font-size: 15.5pt; padding: 3px 24px; }
+        .dense-6 .cover-time-pill { font-size: 17pt; padding: 3px 22px; margin-bottom: 2.5mm; }
+        .dense-6 .cover-grade-row { font-size: 15.5pt; padding: 1.5mm 6mm; }
+        .dense-6 .grade-count-badge { font-size: 14.5pt; padding: 1px 12px; }
+        .dense-6 .cover-total-pill { font-size: 18.5pt; padding: 4px 28px; }
 
         @media print {
             html, body {

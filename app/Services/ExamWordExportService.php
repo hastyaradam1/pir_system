@@ -1077,9 +1077,9 @@ class ExamWordExportService
         $innerContentW = $contentW - (2 * $framePadH); // 15278 twips
 
         // Strict 1-page A4 landscape heights (sum = 9960 vs usable 11106 => ~1146 twips safety margin)
-        $headerH = 1660;
-        $centerH = 7160;
-        $footerH = 1140;
+        $headerH = 1720;
+        $centerH = 7020;
+        $footerH = 1220;
 
         $wazaratRel = $this->registerWazaratLogoRelationship();
         $instituteRel = $this->registerLogoRelationship($schedule);
@@ -1110,18 +1110,17 @@ class ExamWordExportService
             $body .= '<w:p><w:pPr>' . $pageBreakTag . '<w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr>'
                 . $outerFrameRun . $innerFrameRun . '</w:p>';
 
-            // Scale typography cleanly matching print normal / dense-4 / dense-6
-            $titlePt = $gradeCount <= 3 ? 36.0 : ($gradeCount <= 5 ? 31.0 : 26.0);
-            $timePt = $gradeCount <= 3 ? 17.5 : ($gradeCount <= 5 ? 15.5 : 14.0);
-            $gradePt = $gradeCount <= 3 ? 16.5 : ($gradeCount <= 5 ? 14.5 : 12.5);
-            $badgePt = $gradeCount <= 3 ? 15.0 : ($gradeCount <= 5 ? 13.5 : 12.0);
-            $totalPt = $gradeCount <= 3 ? 18.5 : ($gradeCount <= 5 ? 17.0 : 15.5);
-            $gradePadV = $gradeCount <= 3 ? 72 : ($gradeCount <= 5 ? 48 : 30);
-            $centerGap = $gradeCount <= 3 ? 150 : ($gradeCount <= 5 ? 105 : 70);
+            // Scale typography cleanly matching print normal / dense-4 / dense-6 (enlarged standard signage scale)
+            $titlePt = $gradeCount <= 3 ? 46.0 : ($gradeCount <= 5 ? 38.0 : 31.0);
+            $timePt = $gradeCount <= 3 ? 22.0 : ($gradeCount <= 5 ? 19.0 : 16.5);
+            $gradePt = $gradeCount <= 3 ? 21.5 : ($gradeCount <= 5 ? 18.0 : 15.0);
+            $badgePt = $gradeCount <= 3 ? 19.5 : ($gradeCount <= 5 ? 16.5 : 14.0);
+            $totalPt = $gradeCount <= 3 ? 23.0 : ($gradeCount <= 5 ? 20.0 : 18.0);
+            $centerGap = $gradeCount <= 3 ? 150 : ($gradeCount <= 5 ? 100 : 65);
 
-            $timePillH = $gradeCount <= 3 ? 11.5 : ($gradeCount <= 5 ? 10.2 : 9.2);
-            $badgeH = $gradeCount <= 3 ? 9.5 : ($gradeCount <= 5 ? 8.4 : 7.4);
-            $totalPillH = $gradeCount <= 3 ? 13.0 : ($gradeCount <= 5 ? 11.8 : 10.6);
+            $timePillH = $gradeCount <= 3 ? 14.0 : ($gradeCount <= 5 ? 12.2 : 10.8);
+            $badgeH = $gradeCount <= 3 ? 11.8 : ($gradeCount <= 5 ? 10.2 : 8.8);
+            $totalPillH = $gradeCount <= 3 ? 15.5 : ($gradeCount <= 5 ? 13.8 : 12.2);
 
             // ---- Row 1: Top header strip (Wazarat logo right, Institute + Title center, Institute logo left) ----
             $logoColW = 2700;
@@ -1130,13 +1129,13 @@ class ExamWordExportService
             $rightLogoXml = $wazaratRel ? $this->logoParagraphXml($wazaratRel, 0, 21, 0, 0, 'start', 39) : $this->emptyCellP();
             $leftLogoXml = $instituteRel ? $this->logoParagraphXml($instituteRel, 18, 18, 0, 0, 'end') : $this->emptyCellP();
             $centerHeaderXml = $this->pXml((string) $schedule->institute_name, [
-                'size' => 16.5,
-                'line' => 360,
+                'size' => 20.0,
+                'line' => 420,
                 'color' => $accentHex,
                 'spaceAfter' => 25,
             ]) . $this->pXml((string) $schedule->title, [
-                'size' => 11.5,
-                'line' => 260,
+                'size' => 13.5,
+                'line' => 300,
                 'color' => '475569',
                 'spaceAfter' => 10,
             ]);
@@ -1196,7 +1195,7 @@ class ExamWordExportService
             $timeText = trim((string) ($page['time'] ?? ''));
             if ($timeText !== '') {
                 $timeDisplay = 'کاتژمێر ' . $timeText;
-                $timePillW = max(50.0, min(80.0, mb_strlen($timeDisplay, 'UTF-8') * 3.6 + 14.0));
+                $timePillW = max(62.0, min(96.0, mb_strlen($timeDisplay, 'UTF-8') * ($timePt * 0.23) + 18.0));
                 $timePillP = $this->pXml($timeDisplay, [
                     'size' => $timePt,
                     'line' => (int) round($timePt * 23),
@@ -1204,18 +1203,18 @@ class ExamWordExportService
                     'align' => 'center',
                 ]);
                 $timeShapeRun = $this->roundedPillDrawingXml($timePillP, $timePillW, $timePillH, $tintHex, $softBorderHex, 1.2, 50000);
-                $centerInner .= '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="' . ($centerGap + 60) . '" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>' . $timeShapeRun . '</w:p>';
+                $centerInner .= '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="' . ($centerGap + 50) . '" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>' . $timeShapeRun . '</w:p>';
             }
 
             // Centered Grades Card (rounded DrawingML card behind borderless/divider-only table)
             if (!empty($grades)) {
-                $cardTargetW = (int) round($innerContentW * 0.78);
+                $cardTargetW = (int) round($innerContentW * 0.84);
                 $cardSideW = (int) floor(($innerContentW - $cardTargetW) / 2);
-                $countColW = 3000;
+                $countColW = 3900;
                 $nameColW = max(3000, $innerContentW - (2 * $cardSideW) - $countColW);
                 $cardActualW = $nameColW + $countColW;
 
-                $rowHTwips = $gradeCount <= 3 ? 820 : ($gradeCount <= 5 ? 680 : 560);
+                $rowHTwips = $gradeCount <= 3 ? 980 : ($gradeCount <= 5 ? 790 : 640);
                 $cardTotalHTwips = $gradeCount * $rowHTwips;
                 $cardWidthMm = $cardActualW / 56.692913;
                 $cardHeightMm = $cardTotalHTwips / 56.692913;
@@ -1274,7 +1273,7 @@ class ExamWordExportService
 
                     // Floating rounded count badge (adj=24000 matching border-radius: 6px)
                     $badgeText = '(' . ($g['count_display'] ?? '٠') . ') خوێندکار';
-                    $badgeW = max(36.0, min(46.0, mb_strlen($badgeText, 'UTF-8') * 2.7 + 10.0));
+                    $badgeW = max(46.0, min(60.0, mb_strlen($badgeText, 'UTF-8') * ($badgePt * 0.21) + 12.0));
                     $badgeInnerP = $this->pXml($badgeText, [
                         'size' => $badgePt,
                         'line' => (int) round($badgePt * 23),
@@ -1318,7 +1317,7 @@ class ExamWordExportService
 
             // ---- Row 3: Centered Rounded Total Footer Pill (adj=22000 matching border-radius: 8px) ----
             $totalText = 'کۆی گشتی (' . ($page['total_display'] ?? '٠') . ') خوێندکار';
-            $totalPillW = max(80.0, min(115.0, mb_strlen($totalText, 'UTF-8') * 3.4 + 16.0));
+            $totalPillW = max(96.0, min(140.0, mb_strlen($totalText, 'UTF-8') * ($totalPt * 0.21) + 22.0));
             $totalInnerP = $this->pXml($totalText, [
                 'size' => $totalPt,
                 'line' => (int) round($totalPt * 23),
@@ -1460,28 +1459,26 @@ class ExamWordExportService
                 foreach ($fieldRows as [$lbl, $val]) {
                     $valLen = mb_strlen($val, 'UTF-8');
                     $valPt = $valLen > 45 ? 18.0 : ($valLen > 32 ? 20.0 : 22.0);
-                    $valLine = (int) round($valPt * 25);
 
                     $cLbl = $this->cellXml(
-                        $this->pXml($lbl, ['size' => 22.0, 'line' => 540, 'color' => '1E3A5F', 'align' => 'right']),
+                        $this->pXml($lbl, ['size' => 22.0, 'line' => 240, 'lineRule' => 'auto', 'color' => '1E3A5F', 'align' => 'right']),
                         $labelW,
                         ['fill' => 'FFFFFF', 'padV' => 110, 'padH' => 80, 'valign' => 'center']
                     );
                     $cVal = $this->cellXml(
-                        $this->pXml($val, ['size' => $valPt, 'line' => $valLine, 'color' => '0F172A', 'align' => 'center']),
+                        $this->pXml($val, ['size' => $valPt, 'line' => 240, 'lineRule' => 'auto', 'color' => '0F172A', 'align' => 'center']),
                         $valW,
                         ['fill' => 'FFFFFF', 'padV' => 110, 'padH' => 100, 'valign' => 'center']
                     );
-                    $rowsXml .= $this->trXml([$cLbl, $cVal], 860, false, false);
+                    $rowsXml .= $this->trXml([$cLbl, $cVal], 1680, false, false);
                 }
 
-                $middleInner = $this->spacerP(520)
-                    . $this->horizontalDividersTableXml([$labelW, $valW], $rowsXml, 'E2E8F0', 6);
+                $middleInner = $this->horizontalDividersTableXml([$labelW, $valW], $rowsXml, 'E2E8F0', 6);
                 $middleCell = $this->cellXml($middleInner, $contentW, [
                     'fill' => 'FFFFFF',
-                    'padV' => 100,
+                    'padV' => 120,
                     'padH' => 480,
-                    'valign' => 'top',
+                    'valign' => 'center',
                 ]);
             }
 
@@ -1620,6 +1617,15 @@ class ExamWordExportService
         $base = $rank > 0 ? $this->coverRankToWord($rank) : $this->normalizeInlineText((string) preg_replace('/^قۆناغی\s+/u', '', $text));
         if ($base === '') {
             return '';
+        }
+
+        $lowerText = mb_strtolower($text);
+        if (str_contains($lowerText, 'پڕۆگرام') || str_contains($lowerText, 'پرۆگرام') || str_contains($lowerText, 'بەرنامەسازی') || str_contains($lowerText, 'program') || str_contains($lowerText, 'software')) {
+            $base .= 'ی پڕۆگرام';
+        } elseif (str_contains($lowerText, 'نێتۆرک') || str_contains($lowerText, 'نێتوۆرک') || str_contains($lowerText, 'نیتۆرک') || str_contains($lowerText, 'نێتۆڕک') || str_contains($lowerText, 'network')) {
+            $base .= 'ی نێتۆرک';
+        } elseif (str_contains($lowerText, 'وێب') || str_contains($lowerText, 'ویب') || preg_match('/\bweb\b/u', $lowerText)) {
+            $base .= 'ی وێب';
         }
 
         $dept = $this->normalizeInlineText((string) ($col['department_label'] ?? ''));
@@ -2108,7 +2114,10 @@ class ExamWordExportService
         $color = $this->cleanHex($opts['color'] ?? null, '111827');
         $spaceBefore = (int) ($opts['spaceBefore'] ?? 0);
         $spaceAfter = (int) ($opts['spaceAfter'] ?? 0);
-        $lineVal = max(110, (int) ($opts['line'] ?? round($fontPt * 20.0 * 1.24)));
+        $lineRule = ($opts['lineRule'] ?? 'exact') === 'auto' ? 'auto' : 'exact';
+        $lineVal = $lineRule === 'auto'
+            ? max(120, (int) ($opts['line'] ?? 240))
+            : max(110, (int) ($opts['line'] ?? round($fontPt * 20.0 * 1.24)));
 
         $jcMap = ['center' => 'center', 'right' => 'right', 'left' => 'left', 'start' => 'start', 'end' => 'end'];
         $jc = $jcMap[$align] ?? 'center';
@@ -2144,7 +2153,7 @@ class ExamWordExportService
             $pPr .= '<w:shd w:val="clear" w:color="auto" w:fill="' . $this->cleanHex($opts['boxFill'], 'EFF6FF') . '"/>';
         }
         $pPr .= '<w:bidi/>';
-        $pPr .= '<w:spacing w:before="' . $spaceBefore . '" w:after="' . $spaceAfter . '" w:line="' . $lineVal . '" w:lineRule="exact"/>';
+        $pPr .= '<w:spacing w:before="' . $spaceBefore . '" w:after="' . $spaceAfter . '" w:line="' . $lineVal . '" w:lineRule="' . $lineRule . '"/>';
         $pPr .= '<w:jc w:val="' . $jc . '"/>';
         $pPr .= '</w:pPr>';
 
