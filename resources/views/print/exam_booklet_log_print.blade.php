@@ -339,6 +339,7 @@
         </div>
         @endif
 
+        @php $seenPrintSlots = []; @endphp
         @forelse($pages as $pIdx => $page)
         @php
             $sectorRows = $page['rows'] ?? [];
@@ -350,6 +351,12 @@
             $subjectLinesCount = max(1, count($subjectLines));
             $subRowHeightMm = max(4, round($rowHeightMm / $subjectLinesCount, 1));
             $subFontPt = $subjectLinesCount <= 2 ? 9.5 : ($subjectLinesCount <= 4 ? 8.5 : 7.5);
+
+            $printSlotKey = (string) ($page['slot_id'] ?? ($page['slot_index'] ?? $pIdx));
+            $isFirstOfPrintSlot = !isset($seenPrintSlots[$printSlotKey]);
+            if ($isFirstOfPrintSlot) {
+                $seenPrintSlots[$printSlotKey] = true;
+            }
 
             $coverGrades = [];
             $seenCoverGrades = [];
@@ -389,7 +396,7 @@
                 $coverYear = trim($ym[0]);
             }
         @endphp
-        @if($hasCover)
+        @if($hasCover && $isFirstOfPrintSlot)
             @php
                 $coverJoined = count($coverGrades) === 1
                     ? $coverGrades[0]
@@ -417,10 +424,10 @@
                 @endif
             </div>
         @endif
-        @if($isWord && (!$loop->first || $hasCover))
+        @if($isWord && (!$loop->first || ($hasCover && $isFirstOfPrintSlot)))
             <p style="margin: 0; padding: 0; font-size: 1pt; line-height: 1pt;"><br clear="all" style="mso-special-character: line-break; page-break-before: always;" /></p>
         @endif
-        <div class="log-page @if(!$isWord && (!$loop->first || $hasCover)) log-page-break @endif">
+        <div class="log-page @if(!$isWord && (!$loop->first || ($hasCover && $isFirstOfPrintSlot))) log-page-break @endif">
             <table class="header-table" dir="rtl">
                 <tr>
                     @if(!$isWord)

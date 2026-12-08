@@ -1594,7 +1594,8 @@ const isCellInCrossSlotConflict = (rowIndex, gradeId) => {
 }
 
 // Save or Update Schedule
-const saveSchedule = async () => {
+const saveSchedule = async (options = {}) => {
+  const silent = options?.silent === true
   if (!scheduleData.value) {
     toast.warning('سەرەتا خشتەکە دروست بکە')
     return
@@ -1633,12 +1634,12 @@ const saveSchedule = async () => {
       const { data } = await axios.put(route('exam-schedule.update', activeScheduleId.value), payload)
       const idx = savedSchedules.value.findIndex((s) => s.id === activeScheduleId.value)
       if (idx > -1) savedSchedules.value[idx] = data.schedule
-      toast.success(data.message)
+      if (!silent) toast.success(data.message)
     } else {
       const { data } = await axios.post(route('exam-schedule.store'), payload)
       savedSchedules.value.unshift(data.schedule)
       activeScheduleId.value = data.schedule.id
-      toast.success(data.message)
+      if (!silent) toast.success(data.message)
     }
   } catch (err) {
     toast.error(err.response?.data?.message || 'هەڵە لە پاشەکەوتکردندا')
@@ -1981,7 +1982,7 @@ const openProctoringPrint = async () => {
     toast.info('تکایە سەرەتا خشتەکە پاشەکەوت بکە پاشان پرێنتی چاودێری بکە')
     return
   }
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   window.open(route('exam-schedule.proctoring.print', activeScheduleId.value), '_blank')
 }
 
@@ -1994,7 +1995,7 @@ const downloadProctoringWord = async () => {
     toast.info('تکایە سەرەتا خشتەکە پاشەکەوت بکە پاشان بە وۆرد دایبگرە')
     return
   }
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   window.location.href = route('exam-schedule.proctoring.word', activeScheduleId.value)
 }
 
@@ -2178,7 +2179,7 @@ const openBookletLogPrint = async (slotId = null) => {
     return
   }
   syncProctoringOverrides()
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
   window.open(route('exam-schedule.booklet-log.print', params), '_blank')
@@ -2190,7 +2191,7 @@ const downloadBookletLogWord = async (slotId = null) => {
     return
   }
   syncProctoringOverrides()
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
   window.location.href = route('exam-schedule.booklet-log.word', params)
@@ -2201,7 +2202,7 @@ const openTeacherBookletLogPrint = async () => {
     toast.info('سەرەتا خشتەی تاقیکردنەوەکان دروست بکە')
     return
   }
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   if (!activeScheduleId.value) return
   window.open(route('exam-schedule.teacher-booklet-log.print', activeScheduleId.value), '_blank')
 }
@@ -2211,7 +2212,7 @@ const downloadTeacherBookletLogWord = async () => {
     toast.info('سەرەتا خشتەی تاقیکردنەوەکان دروست بکە')
     return
   }
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   if (!activeScheduleId.value) return
   window.location.href = route('exam-schedule.teacher-booklet-log.word', activeScheduleId.value)
 }
@@ -2222,7 +2223,7 @@ const openSectorAbsenceLogPrint = async (slotId = null) => {
     return
   }
   syncProctoringOverrides()
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
   window.open(route('exam-schedule.sector-absence-log.print', params), '_blank')
@@ -2234,7 +2235,7 @@ const downloadSectorAbsenceLogWord = async (slotId = null) => {
     return
   }
   syncProctoringOverrides()
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
   window.location.href = route('exam-schedule.sector-absence-log.word', params)
@@ -2246,7 +2247,7 @@ const openStudentAbsenceLogPrint = async (slotId = null) => {
     return
   }
   syncProctoringOverrides()
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
   window.open(route('exam-schedule.student-absence-log.print', params), '_blank')
@@ -2258,7 +2259,7 @@ const downloadStudentAbsenceLogWord = async (slotId = null) => {
     return
   }
   syncProctoringOverrides()
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
   window.location.href = route('exam-schedule.student-absence-log.word', params)
@@ -2271,7 +2272,7 @@ const openSectorCoversPrint = async (slotId = null) => {
     return
   }
   syncProctoringOverrides()
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
   window.open(route('exam-schedule.sector-covers.print', params), '_blank')
@@ -2283,7 +2284,7 @@ const downloadSectorCoversWord = async (slotId = null) => {
     return
   }
   syncProctoringOverrides()
-  await saveSchedule()
+  await saveSchedule({ silent: true })
   if (!activeScheduleId.value) return
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
   window.location.href = route('exam-schedule.sector-covers.word', params)

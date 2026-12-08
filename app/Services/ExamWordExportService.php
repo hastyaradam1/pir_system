@@ -422,10 +422,18 @@ class ExamWordExportService
         }
 
         $body = '';
+        $seenSlots = [];
         foreach ($pages as $pIdx => $page) {
-            $coverBlock = $this->buildBookletCoverPageDocx($schedule, $page, $columnsByGrade, $pIdx > 0);
+            $slotKey = (string) ($page['slot_id'] ?? ($page['slot_index'] ?? $pIdx));
+            $isFirstOfSlot = !isset($seenSlots[$slotKey]);
+            if ($isFirstOfSlot) {
+                $seenSlots[$slotKey] = true;
+            }
+            $coverBlock = $isFirstOfSlot
+                ? $this->buildBookletCoverPageDocx($schedule, $page, $columnsByGrade, $pIdx > 0)
+                : ['xml' => '', 'has_cover' => false];
             $body .= $coverBlock['xml'];
-            $tablePageBreak = $coverBlock['has_cover'];
+            $tablePageBreak = $pIdx > 0 || $coverBlock['has_cover'];
 
             $sectorRows = $page['rows'] ?? [];
             $defaultLines = !empty($page['subject_lines']) ? $page['subject_lines'] : [['subject' => '—', 'stage' => '—']];
@@ -666,7 +674,7 @@ class ExamWordExportService
         $yearText = $this->extractAcademicYearText((string) $schedule->title);
 
         $logoRel = $this->registerLogoRelationship($schedule);
-        $logoXml = $this->logoParagraphXml($logoRel, 290, 290, 0, 60);
+        $logoXml = $this->logoParagraphXml($logoRel, 85, 85, 40, 80);
 
         $bandWidth = (int) round($contentW * 0.72);
         $bands = [
@@ -1002,7 +1010,7 @@ class ExamWordExportService
         $timeBandFill = $isSecondSlot ? 'C9DCBE' : 'CEE5C1';
 
         $logoRel = $this->registerLogoRelationship($schedule);
-        $logoXml = $this->logoParagraphXml($logoRel, 330, 330, 0, 120);
+        $logoXml = $this->logoParagraphXml($logoRel, 92, 92, 60, 110);
 
         $bandWidth = (int) round($contentW * 0.84);
         $bands = [
@@ -1207,7 +1215,7 @@ class ExamWordExportService
         }
 
         $logoRel = $this->registerLogoRelationship($schedule);
-        $logoXml = $this->logoParagraphXml($logoRel, 320, 320, 0, 120);
+        $logoXml = $this->logoParagraphXml($logoRel, 92, 92, 60, 110);
 
         $isSecondSlot = ((int) ($page['slot_index'] ?? 0)) % 2 === 1;
         $stageBandFill = $isSecondSlot ? '1E4B7A' : '335224';
@@ -1359,7 +1367,7 @@ class ExamWordExportService
             . '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
             . '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
             . '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
-            . '<pic:nvPicPr><pic:cNvPr id="0" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+            . '<pic:nvPicPr><pic:cNvPr id="1" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr>'
             . '<pic:blipFill><a:blip r:embed="' . $rId . '" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
             . '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' . $cx . '" cy="' . $cy . '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
             . '</pic:pic>'
@@ -1368,7 +1376,7 @@ class ExamWordExportService
             . '</wp:inline>'
             . '</w:drawing>';
 
-        return '<w:p><w:pPr><w:bidi/><w:spacing w:before="' . $spaceBefore . '" w:after="' . $spaceAfter . '" w:line="' . ($cy / 12700 + 80) . '" w:lineRule="exact"/><w:jc w:val="center"/></w:pPr><w:r>' . $drawing . '</w:r></w:p>';
+        return '<w:p><w:pPr><w:bidi/><w:spacing w:before="' . $spaceBefore . '" w:after="' . $spaceAfter . '" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr><w:r>' . $drawing . '</w:r></w:p>';
     }
 
     private function tintHex(string $hex, float $factor): string
@@ -1395,8 +1403,7 @@ class ExamWordExportService
 
     private function centeredTableXml(array $colWidths, string $rowsXml, string $outerBorder = '1E3A5F', string $innerBorder = '374151'): string
     {
-        $raw = $this->tableXml($colWidths, $rowsXml, $outerBorder, $innerBorder);
-        return str_replace('<w:tblPr>', '<w:tblPr><w:jc w:val="center"/>', $raw);
+        return $this->tableXml($colWidths, $rowsXml, $outerBorder, $innerBorder);
     }
 
     /**
@@ -1568,12 +1575,12 @@ class ExamWordExportService
         if (!empty($opts['pageBreakBefore'])) {
             $pPr .= '<w:pageBreakBefore/>';
         }
-        $pPr .= '<w:bidi/>';
         if (!empty($opts['borderBottom'])) {
             $bColor = $this->cleanHex($opts['borderBottom'], '94A3B8');
             $bSz = (int) ($opts['borderBottomSz'] ?? 4);
             $pPr .= '<w:pBdr><w:bottom w:val="single" w:sz="' . $bSz . '" w:space="2" w:color="' . $bColor . '"/></w:pBdr>';
         }
+        $pPr .= '<w:bidi/>';
         $pPr .= '<w:spacing w:before="' . $spaceBefore . '" w:after="' . $spaceAfter . '" w:line="' . $lineVal . '" w:lineRule="exact"/>';
         $pPr .= '<w:jc w:val="' . $jc . '"/>';
         $pPr .= '</w:pPr>';
@@ -1635,6 +1642,9 @@ class ExamWordExportService
 
         if ($innerXml === '') {
             $innerXml = $this->emptyCellP();
+        } elseif (str_ends_with($innerXml, '</w:tbl>')) {
+            // OOXML spec requires every <w:tc> to end with a <w:p> element after a nested <w:tbl>
+            $innerXml .= '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>';
         }
 
         return '<w:tc>' . $tcPr . $innerXml . '</w:tc>';
@@ -1665,8 +1675,8 @@ class ExamWordExportService
         $grid .= '</w:tblGrid>';
 
         $tblPr = '<w:tblPr>'
-            . '<w:tblW w:w="' . $totalW . '" w:type="dxa"/>'
             . '<w:bidiVisual/>'
+            . '<w:tblW w:w="' . $totalW . '" w:type="dxa"/>'
             . '<w:jc w:val="center"/>'
             . '<w:tblBorders>'
             . '<w:top w:val="single" w:sz="12" w:space="0" w:color="' . $outerColor . '"/>'
@@ -1730,7 +1740,8 @@ class ExamWordExportService
 
     private function esc(string $text): string
     {
-        return htmlspecialchars($text, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+        $clean = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/u', '', $text);
+        return htmlspecialchars($clean, ENT_XML1 | ENT_QUOTES, 'UTF-8');
     }
 
     private function buildDocx(string $bodyXml, int $pageW, int $pageH, bool $landscape, int $margin): string
@@ -1747,7 +1758,7 @@ class ExamWordExportService
             . '</w:sectPr>';
 
         $documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            . '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            . '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
             . '<w:body>' . $bodyXml . $sectPr . '</w:body>'
             . '</w:document>';
 
