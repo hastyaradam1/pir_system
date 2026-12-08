@@ -1335,6 +1335,161 @@ class ProctoringScheduleGeneratorService
         };
     }
 
+    /**
+     * Build printable envelope cover pages ("بەرگی زەرفەکان") grouped by (date + subject + time)
+     * with real student counts per grade and day divider pages.
+     *
+     * @return array{dates: array<int, array{date: string, day_name: string}>, pages: array<int, array<string, mixed>>}
+     */
+    public function buildEnvelopeCovers(array $scheduleData, ?string $dateFilter = null): array
+    {
+        $columns = $scheduleData['columns'] ?? [];
+        $rows = $scheduleData['rows'] ?? [];
+        if (empty($columns) || empty($rows)) {
+            return ['dates' => [], 'pages' => []];
+        }
+
+        $timeGroups = $scheduleData['time_groups'] ?? [];
+        $tables = $scheduleData['proctoring']['tables'] ?? [];
+
+        $gradeTimeMap = [];
+        foreach ($timeGroups as $idx => $tg) {
+            $t = trim((string) ($tg['time'] ?? ''));
+            foreach ($tg['grade_ids'] ?? [] as $gId) {
+                $gradeTimeMap[(int) $gId] = $t;
+            }
+        }
+        foreach ($tables as $tbl) {
+            $t = trim((string) ($tbl['time'] ?? ''));
+            $sId = (string) ($tbl['slot_id'] ?? '');
+            if ($t === '') {
+                continue;
+            }
+            foreach ($timeGroups as $idx => $tg) {
+                $tgId = (string) ($tg['id'] ?? ('slot-' . $idx));
+                if ($sId !== '' && $sId === $tgId) {
+                    foreach ($tg['grade_ids'] ?? [] as $gId) {
+                        $gradeTimeMap[(int) $gId] = $t;
+                    }
+                }
+            }
+        }
+
+        $realStudentCounts = Student::withoutGlobalScope(DepartmentScope::class)
+            ->selectRaw('class_id, COUNT(*) as cnt')
+            ->groupBy('class_id')
+            ->pluck('cnt', 'class_id')
+            ->map(fn ($v) => (int) $v)
+            ->all();
+
+        $availableDates = [];
+        $dayGroups = [];
+
+        foreach ($rows as $row) {
+            $rawDate = trim((string) ($row['date'] ?? ''));
+            if ($rawDate === '') {
+                continue;
+            }
+            $dayName = trim((string) ($row['day_name'] ?? ''));
+            $displayDate = str_replace('-', '/', (string) ($row['formatted_date'] ?? $rawDate));
+            $cells = $row['cells'] ?? [];
+
+            $subjectTimeGroups = [];
+            foreach ($columns as $col) {
+                $gId = (int) ($col['grade_id'] ?? 0);
+                $cell = $cells[(string) $gId] ?? null;
+                $subs = $cell['subjects'] ?? [];
+                if (empty($subs)) {
+                    continue;
+                }
+
+                $stageLabel = $this->cleanStageTitle($col);
+                $studentCount = (int) ($realStudentCounts[$gId] ?? 0);
+                $slotTime = trim((string) ($cell['time'] ?? ($gradeTimeMap[$gId] ?? '')));
+
+                foreach ($subs as $sub) {
+                    $subName = trim((string) ($sub['name'] ?? ''));
+                    if ($subName === '') {
+                        continue;
+                    }
+                    $key = $subName . '||' . $slotTime;
+                    if (!isset($subjectTimeGroups[$key])) {
+                        $subjectTimeGroups[$key] = [
+                            'subject' => $subName,
+                            'time' => $slotTime,
+                            'stages' => [],
+                            'total_count' => 0,
+                        ];
+                    }
+                    $subjectTimeGroups[$key]['stages'][] = $stageLabel;
+                    $subjectTimeGroups[$key]['total_count'] += $studentCount;
+                }
+            }
+
+            if (empty($subjectTimeGroups)) {
+                continue;
+            }
+
+            $availableDates[] = [
+                'date' => $displayDate,
+                'raw_date' => $rawDate,
+                'day_name' => $dayName,
+            ];
+
+            $dayGroups[] = [
+                'date' => $displayDate,
+                'raw_date' => $rawDate,
+                'day_name' => $dayName,
+                'groups' => array_values($subjectTimeGroups),
+            ];
+        }
+
+        $selectedGroups = ($dateFilter === null || $dateFilter === '' || $dateFilter === 'all')
+            ? $dayGroups
+            : array_values(array_filter(
+                $dayGroups,
+                fn ($dg) => $dg['date'] === $dateFilter || $dg['raw_date'] === $dateFilter
+            ));
+
+        $pages = [];
+        $showAll = ($dateFilter === null || $dateFilter === '' || $dateFilter === 'all');
+
+        foreach ($selectedGroups as $idx => $dg) {
+            if (!$showAll || $idx > 0) {
+                $pages[] = [
+                    'type' => 'day',
+                    'archive' => true,
+                    'date' => $dg['date'],
+                    'day_name' => $dg['day_name'],
+                ];
+                $pages[] = [
+                    'type' => 'day',
+                    'archive' => false,
+                    'date' => $dg['date'],
+                    'day_name' => $dg['day_name'],
+                ];
+            }
+
+            foreach ($dg['groups'] as $grp) {
+                $stageText = implode(' + ', $grp['stages']);
+                $pages[] = [
+                    'type' => 'record',
+                    'date' => $dg['date'],
+                    'day_name' => $dg['day_name'],
+                    'subject' => $grp['subject'],
+                    'stage' => $stageText,
+                    'time' => $grp['time'],
+                    'count' => (int) $grp['total_count'],
+                ];
+            }
+        }
+
+        return [
+            'dates' => $availableDates,
+            'pages' => $pages,
+        ];
+    }
+
     private function stageRankToKurdishWord(int $rank): string
     {
         return match ($rank) {

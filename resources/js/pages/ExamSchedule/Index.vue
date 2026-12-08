@@ -2289,6 +2289,26 @@ const downloadSectorCoversWord = async (slotId = null) => {
   const params = slotId ? { examSchedule: activeScheduleId.value, slot: slotId } : activeScheduleId.value
   window.location.href = route('exam-schedule.sector-covers.word', params)
 }
+
+const openEnvelopeCoversPrint = async () => {
+  if (!scheduleData.value?.rows?.length) {
+    toast.info('سەرەتا خشتەی تاقیکردنەوەکان دروست بکە')
+    return
+  }
+  await saveSchedule({ silent: true })
+  if (!activeScheduleId.value) return
+  window.open(route('exam-schedule.envelope-covers.print', activeScheduleId.value), '_blank')
+}
+
+const downloadEnvelopeCoversWord = async () => {
+  if (!scheduleData.value?.rows?.length) {
+    toast.info('سەرەتا خشتەی تاقیکردنەوەکان دروست بکە')
+    return
+  }
+  await saveSchedule({ silent: true })
+  if (!activeScheduleId.value) return
+  window.location.href = route('exam-schedule.envelope-covers.word', activeScheduleId.value)
+}
 </script>
 
 <template>
@@ -4828,6 +4848,39 @@ const downloadSectorCoversWord = async (slotId = null) => {
             >
               🛡️ چوون بۆ خشتەی چاودێری
             </button>
+          </div>
+        </div>
+
+        <!-- 6. Envelope Covers (بەرگی زەرفەکان) -->
+        <div class="overflow-hidden rounded-2xl border-2 border-cyan-200 bg-cyan-50/40 shadow-md">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-200 bg-gradient-to-l from-cyan-900 via-sky-900 to-slate-900 px-5 py-4 text-white">
+            <div class="flex items-center gap-3">
+              <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-xl">✉️</span>
+              <div>
+                <h2 class="text-lg font-extrabold md:text-xl">بەرگی زەرفەکان</h2>
+                <p class="mt-0.5 text-sm text-cyan-100 md:text-base">
+                  بەپێی خشتەی تاقیکردنەوەکان — بەرگی زەرفی بەروار، ڕۆژ، بابەت، قۆناغ، کات و ژمارەی خوێندکاران لەسەر A4 درێژی
+                </p>
+              </div>
+            </div>
+            <div v-if="scheduleData && scheduleData.rows?.length" class="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                :disabled="isSaving"
+                @click="openEnvelopeCoversPrint"
+                class="rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-bold text-slate-950 shadow-xs transition hover:bg-cyan-400 disabled:opacity-50 md:text-base"
+              >
+                🖨️ پرێنتکردن (A4)
+              </button>
+              <button
+                type="button"
+                :disabled="isSaving"
+                @click="downloadEnvelopeCoversWord"
+                class="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50 md:text-base"
+              >
+                📄 داگرتن بە وۆرد
+              </button>
+            </div>
           </div>
         </div>
       </div>

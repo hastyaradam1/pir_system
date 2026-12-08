@@ -353,6 +353,43 @@ class ExamScheduleController extends Controller
         return $this->docxResponse($binary, 'sector-covers-' . $examSchedule->id . $suffix . '.docx');
     }
 
+    public function printEnvelopeCovers(Request $request, ExamSchedule $examSchedule)
+    {
+        $date = $request->query('date');
+        $dateParam = is_string($date) && $date !== '' ? $date : null;
+        $bundle = $this->proctoringGenerator->buildEnvelopeCovers(
+            $examSchedule->schedule_data ?? [],
+            $dateParam
+        );
+        $allBundle = $dateParam !== null
+            ? $this->proctoringGenerator->buildEnvelopeCovers($examSchedule->schedule_data ?? [], null)
+            : $bundle;
+
+        return view('print.exam_envelope_covers_print', [
+            'schedule' => $examSchedule,
+            'dates' => $allBundle['dates'] ?? [],
+            'pages' => $bundle['pages'] ?? [],
+            'selectedDate' => $dateParam ?? 'all',
+        ]);
+    }
+
+    public function exportEnvelopeCoversWord(Request $request, ExamSchedule $examSchedule)
+    {
+        $date = $request->query('date');
+        $dateParam = is_string($date) && $date !== '' ? $date : null;
+        $bundle = $this->proctoringGenerator->buildEnvelopeCovers(
+            $examSchedule->schedule_data ?? [],
+            $dateParam
+        );
+
+        $suffix = ($dateParam !== null && $dateParam !== 'all')
+            ? ('-' . preg_replace('/[^a-zA-Z0-9_-]/', '', str_replace('/', '-', $dateParam)))
+            : '-all';
+        $binary = $this->wordExporter->exportEnvelopeCoversDocx($examSchedule, $bundle['pages'] ?? []);
+
+        return $this->docxResponse($binary, 'envelope-covers-' . $examSchedule->id . $suffix . '.docx');
+    }
+
     private function docxResponse(string $binary, string $filename)
     {
         return response($binary, 200, [

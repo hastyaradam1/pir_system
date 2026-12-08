@@ -1174,6 +1174,113 @@ class ExamWordExportService
         return $this->buildDocx($body, self::A4_H, self::A4_W, true, $margin);
     }
 
+    /**
+     * Envelope Covers — "بەرگی زەرفەکان" (A4 Portrait, 1 cover per exam subject/stage group + day dividers)
+     */
+    public function exportEnvelopeCoversDocx(ExamSchedule $schedule, array $pages): string
+    {
+        if (empty($pages)) {
+            $body = $this->pXml('هیچ خشتەیەکی تاقیکردنەوە پاشەکەوت نەکراوە بۆ دروستکردنی بەرگی زەرفەکان.', ['size' => 14, 'line' => 320]);
+            return $this->buildDocx($body, self::A4_W, self::A4_H, false, self::MARGIN);
+        }
+
+        $margin = 440;
+        $contentW = self::A4_W - (2 * $margin);
+        $frameH = self::A4_H - (2 * $margin) - 260;
+        $yearText = $this->extractAcademicYearText((string) $schedule->title);
+        $yearDisplay = $yearText !== '' ? $yearText : '( ٢٠٢٦ – ٢٠٢٧ )';
+
+        $body = '';
+        foreach ($pages as $pIdx => $page) {
+            if ($pIdx > 0) {
+                $body .= '<w:p><w:pPr><w:pageBreakBefore/><w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>';
+            }
+
+            $inner = $this->pXml('تاقیکردنەوەی تیۆری', [
+                'size' => 24.0,
+                'line' => 540,
+                'color' => '1E3A5F',
+                'spaceBefore' => 80,
+                'spaceAfter' => 30,
+            ]);
+            $inner .= $this->pXml('نیوەی وەرزی یەکەم', [
+                'size' => 20.0,
+                'line' => 450,
+                'color' => '334155',
+                'spaceAfter' => 180,
+                'borderBottom' => '94A3B8',
+                'borderBottomSz' => 8,
+            ]);
+
+            if (($page['type'] ?? 'record') === 'day') {
+                $dayTitle = trim((string) ($page['date'] ?? '')) . "\n" . trim((string) ($page['day_name'] ?? ''));
+                $inner .= $this->multiLineP($dayTitle, [
+                    'size' => 26.0,
+                    'line' => 620,
+                    'color' => '0F172A',
+                    'spaceBefore' => 420,
+                    'spaceAfter' => 260,
+                ]);
+                if (!empty($page['archive'])) {
+                    $inner .= $this->pXml('ئەرشیف', [
+                        'size' => 38.0,
+                        'line' => 860,
+                        'color' => '1E3A5F',
+                        'spaceBefore' => 240,
+                        'spaceAfter' => 320,
+                    ]);
+                } else {
+                    $inner .= $this->spacerP(900);
+                }
+            } else {
+                $fieldRows = [
+                    ['بەروار:', (string) ($page['date'] ?? '')],
+                    ['ڕۆژ:', (string) ($page['day_name'] ?? '')],
+                    ['بابەت:', (string) ($page['subject'] ?? '')],
+                    ['قۆناغ:', (string) ($page['stage'] ?? '')],
+                    ['کات:', (string) ($page['time'] ?? '')],
+                    ['ژمارە:', '( ' . (string) ($page['count'] ?? 0) . ' )'],
+                ];
+
+                $labelW = (int) round($contentW * 0.22);
+                $valW = $contentW - $labelW - 240;
+                $rowsXml = '';
+                foreach ($fieldRows as [$lbl, $val]) {
+                    $cLbl = $this->cellXml(
+                        $this->pXml($lbl, ['size' => 19.0, 'line' => 440, 'color' => '1E3A5F', 'align' => 'right']),
+                        $labelW,
+                        ['fill' => 'F8FAFC', 'padV' => 70, 'padH' => 80, 'valign' => 'center']
+                    );
+                    $cVal = $this->cellXml(
+                        $this->pXml($val, ['size' => 19.0, 'line' => 440, 'color' => '0F172A', 'align' => 'center']),
+                        $valW,
+                        ['fill' => 'FFFFFF', 'padV' => 70, 'padH' => 100, 'valign' => 'center']
+                    );
+                    $rowsXml .= $this->trXml([$cLbl, $cVal], 620, false, false);
+                }
+                $inner .= $this->spacerP(120) . $this->tableXml([$labelW, $valW], $rowsXml, '94A3B8', 'CBD5E1') . $this->spacerP(160);
+            }
+
+            $inner .= $this->pXml('ساڵی خوێندنی ' . $yearDisplay, [
+                'size' => 18.0,
+                'line' => 420,
+                'color' => '334155',
+                'spaceBefore' => 140,
+                'spaceAfter' => 60,
+            ]);
+
+            $coverCell = $this->cellXml($inner, $contentW, [
+                'fill' => 'FFFFFF',
+                'padV' => 140,
+                'padH' => 180,
+                'valign' => 'center',
+            ]);
+            $body .= $this->tableXml([$contentW], $this->trXml([$coverCell], $frameH, false, true), '1E3A5F', '1E3A5F');
+        }
+
+        return $this->buildDocx($body, self::A4_W, self::A4_H, false, $margin);
+    }
+
     private function buildBookletCoverPageDocx(ExamSchedule $schedule, array $page, array $columnsByGrade, bool $pageBreakBefore): array
     {
         $examRow = $page['exam_row'] ?? null;
