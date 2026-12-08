@@ -1207,37 +1207,59 @@ class ExamWordExportService
                 $centerInner .= '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="' . ($centerGap + 60) . '" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>' . $timeShapeRun . '</w:p>';
             }
 
-            // Centered Grades Card (white card with right-aligned stage name & floating rounded tinted badge on left)
+            // Centered Grades Card (rounded DrawingML card behind borderless/divider-only table)
             if (!empty($grades)) {
                 $cardTargetW = (int) round($innerContentW * 0.78);
                 $cardSideW = (int) floor(($innerContentW - $cardTargetW) / 2);
                 $countColW = 3000;
                 $nameColW = max(3000, $innerContentW - (2 * $cardSideW) - $countColW);
+                $cardActualW = $nameColW + $countColW;
 
-                $cardOuterBdr = ['val' => 'single', 'sz' => 8, 'color' => 'CBD5E1'];
+                $rowHTwips = $gradeCount <= 3 ? 820 : ($gradeCount <= 5 ? 680 : 560);
+                $cardTotalHTwips = $gradeCount * $rowHTwips;
+                $cardWidthMm = $cardActualW / 56.692913;
+                $cardHeightMm = $cardTotalHTwips / 56.692913;
+                $cardAdj = max(4000, min(22000, (int) round((2.2 / max(1.0, $cardHeightMm)) * 100000)));
+
+                // Anchor the rounded card rectangle flush with the top of the grades table
+                $cardShapeRun = $this->roundedCardBackdropAnchorXml(
+                    $cardWidthMm,
+                    $cardHeightMm,
+                    'FFFFFF',
+                    88000,
+                    'CBD5E1',
+                    1.0,
+                    $cardAdj,
+                    251661312,
+                    12700
+                );
+                $centerInner .= '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr>' . $cardShapeRun . '</w:p>';
+
                 $rowDividerBdr = ['val' => 'single', 'sz' => 6, 'color' => 'E2E8F0'];
-
                 $gradeRowsXml = '';
                 foreach ($grades as $gIdx => $g) {
-                    $isFirst = $gIdx === 0;
                     $isLast = $gIdx === ($gradeCount - 1);
-                    $rowFill = $gIdx % 2 === 1 ? 'F8FAFC' : 'FFFFFF';
-                    $topBdr = $isFirst ? $cardOuterBdr : $rowDividerBdr;
-                    $botBdr = $isLast ? $cardOuterBdr : $rowDividerBdr;
 
-                    // In RTL <w:bidiVisual/> tables: borderLeft = start (RIGHT edge), borderRight = end (LEFT edge)
                     $spR = $this->cellXml($this->emptyCellP(), $cardSideW, [
                         'fill' => 'FFFFFF',
                         'padV' => 0,
                         'padH' => 0,
-                        'borderRight' => $cardOuterBdr,
                     ]);
                     $spL = $this->cellXml($this->emptyCellP(), $cardSideW, [
                         'fill' => 'FFFFFF',
                         'padV' => 0,
                         'padH' => 0,
-                        'borderLeft' => $cardOuterBdr,
                     ]);
+
+                    $nameCellOpts = [
+                        'fill' => 'FFFFFF',
+                        'padV' => 30,
+                        'padH' => 260,
+                        'valign' => 'center',
+                    ];
+                    if (!$isLast) {
+                        $nameCellOpts['borderBottom'] = $rowDividerBdr;
+                    }
 
                     $cName = $this->cellXml(
                         $this->pXml((string) ($g['label'] ?? ''), [
@@ -1247,15 +1269,7 @@ class ExamWordExportService
                             'align' => 'start',
                         ]),
                         $nameColW,
-                        [
-                            'fill' => $rowFill,
-                            'padV' => $gradePadV,
-                            'padH' => 240,
-                            'valign' => 'center',
-                            'borderTop' => $topBdr,
-                            'borderBottom' => $botBdr,
-                            'borderLeft' => $cardOuterBdr,
-                        ]
+                        $nameCellOpts
                     );
 
                     // Floating rounded count badge (adj=24000 matching border-radius: 6px)
@@ -1270,21 +1284,23 @@ class ExamWordExportService
                     $badgeRun = $this->roundedPillDrawingXml($badgeInnerP, $badgeW, $badgeH, $tintHex, $softBorderHex, 0.75, 24000);
                     $badgeWrapperP = '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="end"/></w:pPr>' . $badgeRun . '</w:p>';
 
+                    $countCellOpts = [
+                        'fill' => 'FFFFFF',
+                        'padV' => 20,
+                        'padH' => 220,
+                        'valign' => 'center',
+                    ];
+                    if (!$isLast) {
+                        $countCellOpts['borderBottom'] = $rowDividerBdr;
+                    }
+
                     $cCount = $this->cellXml(
                         $badgeWrapperP,
                         $countColW,
-                        [
-                            'fill' => $rowFill,
-                            'padV' => max(36, $gradePadV - 18),
-                            'padH' => 200,
-                            'valign' => 'center',
-                            'borderTop' => $topBdr,
-                            'borderBottom' => $botBdr,
-                            'borderRight' => $cardOuterBdr,
-                        ]
+                        $countCellOpts
                     );
 
-                    $gradeRowsXml .= $this->trXml([$spR, $cName, $cCount, $spL], null, false, false);
+                    $gradeRowsXml .= $this->trXml([$spR, $cName, $cCount, $spL], $rowHTwips, false, true);
                 }
 
                 $centerInner .= $this->borderlessTableXml(
@@ -1812,6 +1828,53 @@ class ExamWordExportService
             . '</wps:wsp>'
             . '</a:graphicData></a:graphic>'
             . '</wp:inline>'
+            . '</w:drawing></w:r>';
+    }
+
+    /**
+     * Behind-document anchored rounded-rectangle card backdrop aligned flush with the following table.
+     */
+    private function roundedCardBackdropAnchorXml(
+        float $widthMm,
+        float $heightMm,
+        string $fillHex,
+        int $fillAlpha,
+        string $borderHex,
+        float $borderPt,
+        int $adj,
+        int $relativeHeight,
+        int $vOffsetEmu = 12700
+    ): string {
+        $cx = (int) round($widthMm * 36000);
+        $cy = (int) round($heightMm * 36000);
+        $lnW = (int) round($borderPt * 12700);
+        $docPrId = $this->drawingIdCounter++;
+        $fill = $this->cleanHex($fillHex, 'FFFFFF');
+        $bdr = $this->cleanHex($borderHex, 'CBD5E1');
+
+        return '<w:r><w:drawing>'
+            . '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="' . $relativeHeight . '" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">'
+            . '<wp:simplePos x="0" y="0"/>'
+            . '<wp:positionH relativeFrom="page"><wp:align>center</wp:align></wp:positionH>'
+            . '<wp:positionV relativeFrom="paragraph"><wp:posOffset>' . $vOffsetEmu . '</wp:posOffset></wp:positionV>'
+            . '<wp:extent cx="' . $cx . '" cy="' . $cy . '"/>'
+            . '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+            . '<wp:wrapNone/>'
+            . '<wp:docPr id="' . $docPrId . '" name="Card ' . $docPrId . '"/>'
+            . '<wp:cNvGraphicFramePr/>'
+            . '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+            . '<wps:wsp>'
+            . '<wps:cNvSpPr/>'
+            . '<wps:spPr>'
+            . '<a:xfrm><a:off x="0" y="0"/><a:ext cx="' . $cx . '" cy="' . $cy . '"/></a:xfrm>'
+            . '<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ' . $adj . '"/></a:avLst></a:prstGeom>'
+            . '<a:solidFill><a:srgbClr val="' . $fill . '"><a:alpha val="' . $fillAlpha . '"/></a:srgbClr></a:solidFill>'
+            . '<a:ln w="' . $lnW . '"><a:solidFill><a:srgbClr val="' . $bdr . '"/></a:solidFill></a:ln>'
+            . '</wps:spPr>'
+            . '<wps:bodyPr/>'
+            . '</wps:wsp>'
+            . '</a:graphicData></a:graphic>'
+            . '</wp:anchor>'
             . '</w:drawing></w:r>';
     }
 
