@@ -170,7 +170,7 @@
             font-size: 12pt;
             font-weight: bold;
             color: #1e3a5f;
-            text-align: right;
+            text-align: center;
         }
 
         table.log-table {

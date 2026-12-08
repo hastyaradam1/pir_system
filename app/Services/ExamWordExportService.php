@@ -1081,94 +1081,159 @@ class ExamWordExportService
             $grades = $page['grades'] ?? [];
             $gradeCount = count($grades);
 
-            // Distinct soft accent palette per time slot so different exam hours stand out clearly
+            // Distinct clean accent palette per time slot on crisp white background
             $slotPalettes = [
-                ['fill' => 'FEF9C3', 'border' => 'CA8A04', 'accent' => '854D0E'], // Warm soft yellow
-                ['fill' => 'E0F2FE', 'border' => '0284C7', 'accent' => '075985'], // Soft sky blue
-                ['fill' => 'DCFCE7', 'border' => '16A34A', 'accent' => '166534'], // Soft mint green
-                ['fill' => 'F3E8FF', 'border' => '9333EA', 'accent' => '6B21A8'], // Soft lavender
-                ['fill' => 'FFE4E6', 'border' => 'E11D48', 'accent' => '9F1239'], // Soft rose
+                ['accent' => '1E3A5F', 'tint' => 'EFF6FF', 'border' => '93C5FD'], // Classic Navy (Hour 1)
+                ['accent' => '166534', 'tint' => 'F0FDF4', 'border' => '86EFAC'], // Deep Emerald (Hour 2)
+                ['accent' => '5B21B6', 'tint' => 'F5F3FF', 'border' => 'C4B5FD'], // Royal Indigo (Hour 3)
+                ['accent' => '9A3412', 'tint' => 'FFF7ED', 'border' => 'FDBA74'], // Warm Terracotta (Hour 4)
             ];
             $paletteIdx = abs((int) ($page['slot_index'] ?? $pIdx)) % count($slotPalettes);
-            $defaultPal = $slotPalettes[$paletteIdx];
-
-            $rawBg = $this->cleanHex($page['header_bg'] ?? null, '');
-            $bgHex = ($rawBg !== '' && $rawBg !== 'FFFFFF' && $rawBg !== 'F8FAFC')
-                ? $this->tintHex($rawBg, 0.84)
-                : $defaultPal['fill'];
-            $borderHex = ($rawBg !== '' && $rawBg !== 'FFFFFF' && $rawBg !== 'F8FAFC')
-                ? $this->darkenHex($rawBg, 0.35)
-                : $defaultPal['border'];
-            $accentHex = $defaultPal['accent'];
+            $pal = $slotPalettes[$paletteIdx];
+            $accentHex = $pal['accent'];
+            $tintHex = $pal['tint'];
+            $softBorderHex = $pal['border'];
 
             // Scale typography cleanly for A4 landscape layout
             $titlePt = $gradeCount <= 3 ? 34.0 : ($gradeCount <= 5 ? 29.0 : 25.0);
-            $timePt = $gradeCount <= 3 ? 21.0 : ($gradeCount <= 5 ? 18.5 : 16.5);
-            $gradePt = $gradeCount <= 3 ? 18.5 : ($gradeCount <= 5 ? 16.0 : 14.0);
-            $totalPt = $gradeCount <= 3 ? 22.0 : ($gradeCount <= 5 ? 19.0 : 17.0);
-            $gradeGap = $gradeCount <= 3 ? 110 : ($gradeCount <= 5 ? 75 : 50);
+            $timePt = $gradeCount <= 3 ? 18.0 : ($gradeCount <= 5 ? 16.0 : 14.5);
+            $gradePt = $gradeCount <= 3 ? 16.5 : ($gradeCount <= 5 ? 14.5 : 12.5);
+            $totalPt = $gradeCount <= 3 ? 19.0 : ($gradeCount <= 5 ? 17.0 : 15.5);
+            $gradePadV = $gradeCount <= 3 ? 70 : ($gradeCount <= 5 ? 48 : 32);
 
             $inner = '';
 
-            // Institute header
-            $inner .= $this->pXml((string) $schedule->institute_name, [
-                'size' => 15.5,
+            // Top header strip: Wazarat logo (right), Institute + Schedule title (center), Institute logo (left)
+            $wazaratRel = $this->registerWazaratLogoRelationship();
+            $instituteRel = $this->registerLogoRelationship($schedule);
+            $headerW = $contentW - 520;
+            $logoColW = 2400;
+            $centerColW = max(2000, $headerW - (2 * $logoColW));
+
+            $rightLogoXml = $wazaratRel ? $this->logoParagraphXml($wazaratRel, 36, 23, 0, 0) : $this->emptyCellP();
+            $leftLogoXml = $instituteRel ? $this->logoParagraphXml($instituteRel, 20, 20, 0, 0) : $this->emptyCellP();
+            $centerHeaderXml = $this->pXml((string) $schedule->institute_name, [
+                'size' => 16.0,
                 'line' => 350,
                 'color' => $accentHex,
-                'spaceAfter' => 140,
-                'borderBottom' => $borderHex,
-                'borderBottomSz' => 10,
+                'spaceAfter' => 20,
+            ]) . $this->pXml((string) $schedule->title, [
+                'size' => 11.0,
+                'line' => 250,
+                'color' => '475569',
+                'spaceAfter' => 20,
             ]);
+
+            $headerBottomBorder = ['val' => 'single', 'sz' => 10, 'color' => $softBorderHex];
+            $hRightCell = $this->cellXml($rightLogoXml, $logoColW, [
+                'fill' => 'FFFFFF',
+                'padV' => 30,
+                'padH' => 30,
+                'valign' => 'center',
+                'borderBottom' => $headerBottomBorder,
+            ]);
+            $hCenterCell = $this->cellXml($centerHeaderXml, $centerColW, [
+                'fill' => 'FFFFFF',
+                'padV' => 30,
+                'padH' => 60,
+                'valign' => 'center',
+                'borderBottom' => $headerBottomBorder,
+            ]);
+            $hLeftCell = $this->cellXml($leftLogoXml, $logoColW, [
+                'fill' => 'FFFFFF',
+                'padV' => 30,
+                'padH' => 30,
+                'valign' => 'center',
+                'borderBottom' => $headerBottomBorder,
+            ]);
+            $inner .= $this->borderlessTableXml(
+                [$logoColW, $centerColW, $logoColW],
+                $this->trXml([$hRightCell, $hCenterCell, $hLeftCell], null, false, false)
+            );
+            $inner .= $this->spacerP(80);
 
             // Main Sector Title (e.g. کەرتی یەکەم / کەرتی (Lab 4))
             $inner .= $this->pXml((string) ($page['sector_title'] ?? ''), [
                 'size' => $titlePt,
-                'line' => (int) round($titlePt * 25),
+                'line' => (int) round($titlePt * 24),
                 'color' => $accentHex,
-                'spaceBefore' => 120,
-                'spaceAfter' => 110,
+                'spaceBefore' => 100,
+                'spaceAfter' => 100,
             ]);
 
-            // Exam Time line (e.g. کاتژمێر ٣:٠٠)
+            // Exam Time pill table
             $timeText = trim((string) ($page['time'] ?? ''));
             if ($timeText !== '') {
-                $inner .= $this->pXml('کاتژمێر ' . $timeText, [
-                    'size' => $timePt,
-                    'line' => (int) round($timePt * 25),
-                    'color' => '0F172A',
-                    'spaceAfter' => 180,
-                ]);
+                $timeW = (int) round($contentW * 0.32);
+                $timeCell = $this->cellXml(
+                    $this->pXml('کاتژمێر ' . $timeText, [
+                        'size' => $timePt,
+                        'line' => (int) round($timePt * 24),
+                        'color' => $accentHex,
+                    ]),
+                    $timeW,
+                    ['fill' => $tintHex, 'padV' => 55, 'padH' => 100, 'valign' => 'center']
+                );
+                $inner .= $this->tableXml([$timeW], $this->trXml([$timeCell], null, false, false), $softBorderHex, $softBorderHex);
+                $inner .= $this->spacerP(110);
             }
 
-            // Active stages / departments and their student counts
-            foreach ($grades as $g) {
-                $lineText = ($g['label'] ?? '') . ' (' . ($g['count_display'] ?? '٠') . ') خوێندکار';
-                $inner .= $this->pXml($lineText, [
-                    'size' => $gradePt,
-                    'line' => (int) round($gradePt * 25),
-                    'color' => '111827',
-                    'spaceAfter' => $gradeGap,
-                ]);
+            // Active stages / departments and their student counts in a clean structured table
+            if (!empty($grades)) {
+                $tableW = (int) round($contentW * 0.78);
+                $countColW = (int) round($tableW * 0.28);
+                $nameColW = $tableW - $countColW;
+                $gradeRowsXml = '';
+                foreach ($grades as $gIdx => $g) {
+                    $rowFill = $gIdx % 2 === 1 ? 'F8FAFC' : 'FFFFFF';
+                    $cName = $this->cellXml(
+                        $this->pXml((string) ($g['label'] ?? ''), [
+                            'size' => $gradePt,
+                            'line' => (int) round($gradePt * 24),
+                            'color' => '0F172A',
+                            'align' => 'right',
+                        ]),
+                        $nameColW,
+                        ['fill' => $rowFill, 'padV' => $gradePadV, 'padH' => 120, 'valign' => 'center']
+                    );
+                    $cCount = $this->cellXml(
+                        $this->pXml('(' . ($g['count_display'] ?? '٠') . ') خوێندکار', [
+                            'size' => $gradePt - 1.0,
+                            'line' => (int) round($gradePt * 24),
+                            'color' => $accentHex,
+                            'align' => 'center',
+                        ]),
+                        $countColW,
+                        ['fill' => $tintHex, 'padV' => $gradePadV, 'padH' => 80, 'valign' => 'center']
+                    );
+                    $gradeRowsXml .= $this->trXml([$cName, $cCount], null, false, false);
+                }
+                $inner .= $this->tableXml([$nameColW, $countColW], $gradeRowsXml, 'CBD5E1', 'E2E8F0');
+                $inner .= $this->spacerP(130);
             }
 
-            // Total students in sector
-            $inner .= $this->pXml('کۆی گشتی (' . ($page['total_display'] ?? '٠') . ')', [
-                'size' => $totalPt,
-                'line' => (int) round($totalPt * 25),
-                'color' => $accentHex,
-                'spaceBefore' => 140,
-                'spaceAfter' => 40,
-            ]);
+            // Total students footer pill
+            $totalW = (int) round($contentW * 0.44);
+            $totalCell = $this->cellXml(
+                $this->pXml('کۆی گشتی (' . ($page['total_display'] ?? '٠') . ') خوێندکار', [
+                    'size' => $totalPt,
+                    'line' => (int) round($totalPt * 24),
+                    'color' => 'FFFFFF',
+                ]),
+                $totalW,
+                ['fill' => $accentHex, 'padV' => 70, 'padH' => 120, 'valign' => 'center']
+            );
+            $inner .= $this->tableXml([$totalW], $this->trXml([$totalCell], null, false, false), $accentHex, $accentHex);
 
             $coverCell = $this->cellXml($inner, $contentW, [
-                'fill' => $bgHex,
-                'padV' => 220,
-                'padH' => 320,
+                'fill' => 'FFFFFF',
+                'padV' => 180,
+                'padH' => 260,
                 'valign' => 'center',
             ]);
 
             $rowXml = $this->trXml([$coverCell], $frameH, false, true);
-            $body .= $this->tableXml([$contentW], $rowXml, $borderHex, $borderHex);
+            $body .= $this->tableXml([$contentW], $rowXml, $accentHex, $accentHex);
         }
 
         return $this->buildDocx($body, self::A4_H, self::A4_W, true, $margin);
@@ -1437,6 +1502,7 @@ class ExamWordExportService
 
     /** @var array<string, array{id: string, path: string, target: string}> */
     private array $pendingDocxMedia = [];
+    private int $drawingIdCounter = 1;
 
     private function registerLogoRelationship(ExamSchedule $schedule): ?array
     {
@@ -1456,6 +1522,51 @@ class ExamWordExportService
         return $this->pendingDocxMedia[$key];
     }
 
+    private function registerWazaratLogoRelationship(): ?array
+    {
+        $logoPath = public_path('images/logo/wazarat_logo.jpg');
+        if (!is_file($logoPath)) {
+            return null;
+        }
+        $key = 'wazarat_logo';
+        if (!isset($this->pendingDocxMedia[$key])) {
+            $relNum = count($this->pendingDocxMedia) + 3;
+            $this->pendingDocxMedia[$key] = [
+                'id' => 'rId' . $relNum,
+                'path' => $logoPath,
+                'target' => 'media/wazarat_logo.jpg',
+            ];
+        }
+        return $this->pendingDocxMedia[$key];
+    }
+
+    private function borderlessTableXml(array $colWidths, string $rowsXml): string
+    {
+        $totalW = array_sum($colWidths);
+        $grid = '<w:tblGrid>';
+        foreach ($colWidths as $w) {
+            $grid .= '<w:gridCol w:w="' . $w . '"/>';
+        }
+        $grid .= '</w:tblGrid>';
+
+        $tblPr = '<w:tblPr>'
+            . '<w:bidiVisual/>'
+            . '<w:tblW w:w="' . $totalW . '" w:type="dxa"/>'
+            . '<w:jc w:val="center"/>'
+            . '<w:tblBorders>'
+            . '<w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '<w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '<w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '<w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '<w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '</w:tblBorders>'
+            . '<w:tblLayout w:type="fixed"/>'
+            . '</w:tblPr>';
+
+        return '<w:tbl>' . $tblPr . $grid . $rowsXml . '</w:tbl>';
+    }
+
     private function logoParagraphXml(?array $media, int $widthMm, int $heightMm, int $spaceBefore = 0, int $spaceAfter = 0): string
     {
         if (!$media) {
@@ -1464,17 +1575,19 @@ class ExamWordExportService
         $cx = (int) round($widthMm * 36000);
         $cy = (int) round($heightMm * 36000);
         $rId = $media['id'];
+        $docPrId = $this->drawingIdCounter++;
+        $picName = basename($media['target'] ?? 'logo.png');
 
         $drawing = '<w:drawing>'
             . '<wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">'
             . '<wp:extent cx="' . $cx . '" cy="' . $cy . '"/>'
             . '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
-            . '<wp:docPr id="1" name="Logo"/>'
+            . '<wp:docPr id="' . $docPrId . '" name="Logo ' . $docPrId . '"/>'
             . '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/></wp:cNvGraphicFramePr>'
             . '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
             . '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
             . '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
-            . '<pic:nvPicPr><pic:cNvPr id="1" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+            . '<pic:nvPicPr><pic:cNvPr id="' . $docPrId . '" name="' . $this->esc($picName) . '"/><pic:cNvPicPr/></pic:nvPicPr>'
             . '<pic:blipFill><a:blip r:embed="' . $rId . '" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
             . '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' . $cx . '" cy="' . $cy . '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
             . '</pic:pic>'
@@ -1899,6 +2012,7 @@ class ExamWordExportService
             . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             . '<Default Extension="xml" ContentType="application/xml"/>'
             . '<Default Extension="png" ContentType="image/png"/>'
+            . '<Default Extension="jpg" ContentType="image/jpeg"/>'
             . '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
             . '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
             . '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
@@ -1944,6 +2058,7 @@ class ExamWordExportService
             }
         }
         $this->pendingDocxMedia = [];
+        $this->drawingIdCounter = 1;
         $zip->close();
 
         $binary = (string) file_get_contents($tmpFile);
