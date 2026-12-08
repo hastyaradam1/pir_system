@@ -434,54 +434,89 @@ class TeacherUploadController extends Controller
 
         $addedCount = 0;
         $usedEntryNames = [];
+        $fileGroups = [];
+        $fileHashCache = [];
 
+        // Group shared/identical files per teacher so each physical file is added once to the ZIP
         foreach ($uploads as $upload) {
             if (! $upload->file_path || ! Storage::disk('local')->exists($upload->file_path)) {
                 continue;
             }
 
-            $teacherName = trim((string) ($upload->teacher?->user?->name ?? ''));
+            if (! array_key_exists($upload->file_path, $fileHashCache)) {
+                $realPath = Storage::disk('local')->path($upload->file_path);
+                $fileHashCache[$upload->file_path] = @sha1_file($realPath) ?: $upload->file_path;
+            }
+
+            $groupKey = ($upload->teacher_id ?? '0') . '|' . $fileHashCache[$upload->file_path];
+            $fileGroups[$groupKey][] = $upload;
+        }
+
+        foreach ($fileGroups as $group) {
+            $primaryUpload = $group[0];
+            $groupCollection = collect($group);
+
+            $teacherName = trim((string) ($primaryUpload->teacher?->user?->name ?? ''));
             if ($teacherName === '') {
-                $teacherFolder = 'Teacher_' . ($upload->teacher_id ?? 'Unknown');
+                $teacherFolder = 'Teacher_' . ($primaryUpload->teacher_id ?? 'Unknown');
             } else {
                 $cleanFolder = preg_replace('~[\\\\/:\*\?"<>|\r\n\t]+~u', '_', $teacherName);
                 $cleanFolder = trim($cleanFolder, ". \t\n\r\0\x0B");
-                $teacherFolder = $cleanFolder ?: ('Teacher_' . ($upload->teacher_id ?? 'Unknown'));
+                $teacherFolder = $cleanFolder ?: ('Teacher_' . ($primaryUpload->teacher_id ?? 'Unknown'));
             }
 
-            $originalName = trim((string) $upload->original_name);
+            $originalName = trim((string) $primaryUpload->original_name);
             if ($originalName === '') {
-                $originalName = basename($upload->file_path);
+                $originalName = basename($primaryUpload->file_path);
             }
 
             $info = pathinfo($originalName);
             $base = $info['filename'] ?? 'file';
             $ext = isset($info['extension']) && $info['extension'] !== '' ? '.' . $info['extension'] : '';
 
-            $subjectName = trim((string) ($upload->subject?->name ?? ''));
-            $gradeName = trim((string) ($upload->grade?->class_name ?? ''));
+            $gradeNames = $groupCollection
+                ->map(fn ($u) => trim((string) ($u->grade?->class_name ?? '')))
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
 
-            $prefixParts = array_filter([$gradeName, $subjectName]);
-            if (!empty($prefixParts)) {
+            $subjectNames = $groupCollection
+                ->map(fn ($u) => trim((string) ($u->subject?->name ?? '')))
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            $prefixParts = array_filter([
+                implode('، ', $gradeNames),
+                implode('، ', $subjectNames),
+            ]);
+            if (! empty($prefixParts)) {
                 $prefix = implode(' - ', $prefixParts) . ' - ';
             } else {
                 $prefix = '';
             }
 
-            $cleanFileName = preg_replace('~[\\\\/:\*\?"<>|\r\n\t]+~u', '_', $prefix . $base);
-            $cleanFileName = trim($cleanFileName, ". \t\n\r\0\x0B") . $ext;
+            $cleanBase = preg_replace('~[\\\\/:\*\?"<>|\r\n\t]+~u', '_', $prefix . $base);
+            $cleanBase = trim($cleanBase, ". \t\n\r\0\x0B");
+            if (mb_strlen($cleanBase) > 180) {
+                $cleanBase = rtrim(mb_substr($cleanBase, 0, 180), " .-_،");
+            }
+
+            $cleanFileName = $cleanBase . $ext;
             if ($cleanFileName === '' || $cleanFileName === $ext) {
-                $cleanFileName = 'file_' . $upload->id . $ext;
+                $cleanFileName = 'file_' . $primaryUpload->id . $ext;
             }
 
             // Avoid name collision inside the same teacher's folder
             if (isset($usedEntryNames[$teacherFolder][$cleanFileName])) {
-                $cleanFileName = preg_replace('~[\\\\/:\*\?"<>|\r\n\t]+~u', '_', $prefix . $base . '_' . $upload->id) . $ext;
+                $cleanFileName = ($cleanBase !== '' ? $cleanBase : 'file') . '_' . $primaryUpload->id . $ext;
             }
             $usedEntryNames[$teacherFolder][$cleanFileName] = true;
 
             $zipEntryPath = $teacherFolder . '/' . $cleanFileName;
-            $realPath = Storage::disk('local')->path($upload->file_path);
+            $realPath = Storage::disk('local')->path($primaryUpload->file_path);
 
             $zip->addFile($realPath, $zipEntryPath);
             $addedCount++;
