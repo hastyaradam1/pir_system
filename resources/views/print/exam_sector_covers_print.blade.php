@@ -374,7 +374,7 @@
         >
             <div class="cover-top-strip">
                 <div class="cover-logo-box is-wazarat">
-                    <img src="{{ asset('images/logo/wazarat_logo.jpg') }}" alt="لۆگۆی وەزارەت" />
+                    <img src="{{ asset('images/logo/wazarat_logo.png') }}" alt="لۆگۆی وەزارەت" />
                 </div>
                 <div class="cover-header-text">
                     <h1 class="cover-institute">{{ $schedule->institute_name }}</h1>

@@ -2322,7 +2322,7 @@ const downloadEnvelopeCoversWord = async () => {
           <div class="flex items-center gap-2.5">
             <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-xl">📅</span>
             <div>
-              <h1 class="text-xl font-bold md:text-2xl">دروستکردنی خشتەی تاقیکردنەوەکان (ئۆتۆماتیکی)</h1>
+              <h1 class="text-xl font-bold md:text-2xl">دروستکردنی خشتەی تاقیکردنەوەکان</h1>
               <p class="mt-0.5 text-sm text-blue-200 md:text-base">
                 ڕێکخستنی زیرەکانە بەپێی مامۆستایان، قۆناغەکان، بەشەکان و جووتکردنی وانەکان بەبێ بەریەککەوتن
               </p>
@@ -4515,44 +4515,7 @@ const downloadEnvelopeCoversWord = async () => {
           </div>
         </div>
 
-        <!-- 2. Subject Teacher Booklet Handover Log (تۆماری پێدان و وەرگرتنەوەی دەفتەر بەمامۆستای وانە) -->
-        <div class="overflow-hidden rounded-2xl border-2 border-amber-200 bg-amber-50/40 shadow-md">
-          <div class="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-l from-amber-900 via-orange-900 to-slate-900 px-5 py-4 text-white">
-            <div class="flex items-center gap-3">
-              <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-xl">📚</span>
-              <div>
-                <h2 class="text-lg font-extrabold md:text-xl">تۆماری پێدان و وەرگرتنەوەی دەفتەر بەمامۆستای وانە</h2>
-                <p class="mt-0.5 text-sm text-amber-100 md:text-base">
-                  بەپێی خشتەی تاقیکردنەوەکان — هەر ڕۆژێکی تاقیکردنەوە لە پەڕەیەکی سەربەخۆی A4 بە قۆناغ، ناوی تاقیکردنەوە و ناوی مامۆستای بابەت
-                </p>
-              </div>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2.5">
-              <span class="rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-sm font-bold text-amber-100">
-                {{ toKurdishDigits(scheduleData.rows?.length || 0) }} پەڕە (ڕۆژ)
-              </span>
-              <button
-                type="button"
-                :disabled="isSaving"
-                @click="openTeacherBookletLogPrint"
-                class="rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 shadow-xs transition hover:bg-amber-400 disabled:opacity-50 md:text-base"
-              >
-                🖨️ پرێنتکردن (A4)
-              </button>
-              <button
-                type="button"
-                :disabled="isSaving"
-                @click="downloadTeacherBookletLogWord"
-                class="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50 md:text-base"
-              >
-                📄 داگرتن بە وۆرد
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- 3. Sector Absences Log (غیاباتی ناو کەرتەکان) -->
+        <!-- 2. Sector Absences Log (غیاباتی ناو کەرتەکان) -->
         <div class="overflow-hidden rounded-2xl border-2 border-emerald-200 bg-emerald-50/40 shadow-md">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-200 bg-gradient-to-l from-emerald-900 via-teal-900 to-slate-900 px-5 py-4 text-white">
             <div class="flex items-center gap-3">
@@ -4848,6 +4811,43 @@ const downloadEnvelopeCoversWord = async () => {
             >
               🛡️ چوون بۆ خشتەی چاودێری
             </button>
+          </div>
+        </div>
+
+        <!-- 5. Subject Teacher Booklet Handover Log (تۆماری پێدان و وەرگرتنەوەی دەفتەر بەمامۆستای وانە) -->
+        <div class="overflow-hidden rounded-2xl border-2 border-amber-200 bg-amber-50/40 shadow-md">
+          <div class="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-l from-amber-900 via-orange-900 to-slate-900 px-5 py-4 text-white">
+            <div class="flex items-center gap-3">
+              <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-xl">📚</span>
+              <div>
+                <h2 class="text-lg font-extrabold md:text-xl">تۆماری پێدان و وەرگرتنەوەی دەفتەر بەمامۆستای وانە</h2>
+                <p class="mt-0.5 text-sm text-amber-100 md:text-base">
+                  بەپێی خشتەی تاقیکردنەوەکان — هەر ڕۆژێکی تاقیکردنەوە لە پەڕەیەکی سەربەخۆی A4 بە قۆناغ، ناوی تاقیکردنەوە و ناوی مامۆستای بابەت
+                </p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+              <span class="rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-sm font-bold text-amber-100">
+                {{ toKurdishDigits(scheduleData.rows?.length || 0) }} پەڕە (ڕۆژ)
+              </span>
+              <button
+                type="button"
+                :disabled="isSaving"
+                @click="openTeacherBookletLogPrint"
+                class="rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 shadow-xs transition hover:bg-amber-400 disabled:opacity-50 md:text-base"
+              >
+                🖨️ پرێنتکردن (A4)
+              </button>
+              <button
+                type="button"
+                :disabled="isSaving"
+                @click="downloadTeacherBookletLogWord"
+                class="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50 md:text-base"
+              >
+                📄 داگرتن بە وۆرد
+              </button>
+            </div>
           </div>
         </div>
 

@@ -1059,6 +1059,10 @@ class ExamWordExportService
 
     /**
      * 7. Sector Covers — "بەرگی کەرتەکان" (A4 Landscape, exact 1 page per sector)
+     * Matches exam_sector_covers_print.blade.php with rounded double page frame (DrawingML roundRect),
+     * dual-logo header strip, ornamented sector title, pill-shaped rounded time badge,
+     * clean grades card with floating rounded count badges, rounded solid bottom total pill,
+     * and subtle center watermark logo.
      */
     public function exportSectorCoversDocx(ExamSchedule $schedule, array $pages): string
     {
@@ -1067,17 +1071,22 @@ class ExamWordExportService
             return $this->buildDocx($body, self::A4_H, self::A4_W, true, self::MARGIN);
         }
 
-        $margin = 460; // ~8 mm clean landscape cover frame margin
-        $contentW = self::A4_H - (2 * $margin);
-        $frameH = self::A4_W - (2 * $margin) - 520; // Exact height for 1-page A4 landscape cover with zero overflow
+        $margin = 400; // ~7mm matching @page margin: 7mm
+        $contentW = self::A4_H - (2 * $margin); // 16038 twips
+        $framePadH = 380;
+        $innerContentW = $contentW - (2 * $framePadH); // 15278 twips
+
+        // Strict 1-page A4 landscape heights (sum = 9960 vs usable 11106 => ~1146 twips safety margin)
+        $headerH = 1660;
+        $centerH = 7160;
+        $footerH = 1140;
+
+        $wazaratRel = $this->registerWazaratLogoRelationship();
+        $instituteRel = $this->registerLogoRelationship($schedule);
 
         $body = '';
 
         foreach ($pages as $pIdx => $page) {
-            if ($pIdx > 0) {
-                $body .= '<w:p><w:pPr><w:pageBreakBefore/><w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>';
-            }
-
             $grades = $page['grades'] ?? [];
             $gradeCount = count($grades);
 
@@ -1094,153 +1103,246 @@ class ExamWordExportService
             $tintHex = $pal['tint'];
             $softBorderHex = $pal['border'];
 
-            // Scale typography cleanly for A4 landscape layout
-            $titlePt = $gradeCount <= 3 ? 34.0 : ($gradeCount <= 5 ? 29.0 : 25.0);
-            $timePt = $gradeCount <= 3 ? 18.0 : ($gradeCount <= 5 ? 16.0 : 14.5);
+            // Anchored rounded double frame (outer 2.5pt accent + inner 1pt soft border) behind page content
+            $pageBreakTag = $pIdx > 0 ? '<w:pageBreakBefore/>' : '';
+            $outerFrameRun = $this->pageFrameShapeAnchorXml(283.0, 196.0, $accentHex, 2.5, 1600, 251659264);
+            $innerFrameRun = $this->pageFrameShapeAnchorXml(276.0, 189.0, $softBorderHex, 1.0, 1000, 251660288);
+            $body .= '<w:p><w:pPr>' . $pageBreakTag . '<w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr>'
+                . $outerFrameRun . $innerFrameRun . '</w:p>';
+
+            // Scale typography cleanly matching print normal / dense-4 / dense-6
+            $titlePt = $gradeCount <= 3 ? 36.0 : ($gradeCount <= 5 ? 31.0 : 26.0);
+            $timePt = $gradeCount <= 3 ? 17.5 : ($gradeCount <= 5 ? 15.5 : 14.0);
             $gradePt = $gradeCount <= 3 ? 16.5 : ($gradeCount <= 5 ? 14.5 : 12.5);
-            $totalPt = $gradeCount <= 3 ? 19.0 : ($gradeCount <= 5 ? 17.0 : 15.5);
-            $gradePadV = $gradeCount <= 3 ? 70 : ($gradeCount <= 5 ? 48 : 32);
+            $badgePt = $gradeCount <= 3 ? 15.0 : ($gradeCount <= 5 ? 13.5 : 12.0);
+            $totalPt = $gradeCount <= 3 ? 18.5 : ($gradeCount <= 5 ? 17.0 : 15.5);
+            $gradePadV = $gradeCount <= 3 ? 72 : ($gradeCount <= 5 ? 48 : 30);
+            $centerGap = $gradeCount <= 3 ? 150 : ($gradeCount <= 5 ? 105 : 70);
 
-            $inner = '';
+            $timePillH = $gradeCount <= 3 ? 11.5 : ($gradeCount <= 5 ? 10.2 : 9.2);
+            $badgeH = $gradeCount <= 3 ? 9.5 : ($gradeCount <= 5 ? 8.4 : 7.4);
+            $totalPillH = $gradeCount <= 3 ? 13.0 : ($gradeCount <= 5 ? 11.8 : 10.6);
 
-            // Top header strip: Wazarat logo (right), Institute + Schedule title (center), Institute logo (left)
-            $wazaratRel = $this->registerWazaratLogoRelationship();
-            $instituteRel = $this->registerLogoRelationship($schedule);
-            $headerW = $contentW - 520;
-            $logoColW = 2400;
-            $centerColW = max(2000, $headerW - (2 * $logoColW));
+            // ---- Row 1: Top header strip (Wazarat logo right, Institute + Title center, Institute logo left) ----
+            $logoColW = 2700;
+            $centerColW = max(2000, $innerContentW - (2 * $logoColW));
 
-            $rightLogoXml = $wazaratRel ? $this->logoParagraphXml($wazaratRel, 36, 23, 0, 0) : $this->emptyCellP();
-            $leftLogoXml = $instituteRel ? $this->logoParagraphXml($instituteRel, 20, 20, 0, 0) : $this->emptyCellP();
+            $rightLogoXml = $wazaratRel ? $this->logoParagraphXml($wazaratRel, 0, 21, 0, 0, 'start', 39) : $this->emptyCellP();
+            $leftLogoXml = $instituteRel ? $this->logoParagraphXml($instituteRel, 18, 18, 0, 0, 'end') : $this->emptyCellP();
             $centerHeaderXml = $this->pXml((string) $schedule->institute_name, [
-                'size' => 16.0,
-                'line' => 350,
+                'size' => 16.5,
+                'line' => 360,
                 'color' => $accentHex,
-                'spaceAfter' => 20,
+                'spaceAfter' => 25,
             ]) . $this->pXml((string) $schedule->title, [
-                'size' => 11.0,
-                'line' => 250,
+                'size' => 11.5,
+                'line' => 260,
                 'color' => '475569',
-                'spaceAfter' => 20,
+                'spaceAfter' => 10,
             ]);
 
-            $headerBottomBorder = ['val' => 'single', 'sz' => 10, 'color' => $softBorderHex];
+            $headerBottomBorder = ['val' => 'single', 'sz' => 12, 'color' => $softBorderHex];
             $hRightCell = $this->cellXml($rightLogoXml, $logoColW, [
                 'fill' => 'FFFFFF',
-                'padV' => 30,
-                'padH' => 30,
+                'padV' => 35,
+                'padH' => 40,
                 'valign' => 'center',
                 'borderBottom' => $headerBottomBorder,
             ]);
             $hCenterCell = $this->cellXml($centerHeaderXml, $centerColW, [
                 'fill' => 'FFFFFF',
-                'padV' => 30,
+                'padV' => 35,
                 'padH' => 60,
                 'valign' => 'center',
                 'borderBottom' => $headerBottomBorder,
             ]);
             $hLeftCell = $this->cellXml($leftLogoXml, $logoColW, [
                 'fill' => 'FFFFFF',
-                'padV' => 30,
-                'padH' => 30,
+                'padV' => 35,
+                'padH' => 40,
                 'valign' => 'center',
                 'borderBottom' => $headerBottomBorder,
             ]);
-            $inner .= $this->borderlessTableXml(
+            $headerStripXml = $this->borderlessTableXml(
                 [$logoColW, $centerColW, $logoColW],
                 $this->trXml([$hRightCell, $hCenterCell, $hLeftCell], null, false, false)
             );
-            $inner .= $this->spacerP(80);
-
-            // Main Sector Title (e.g. کەرتی یەکەم / کەرتی (Lab 4))
-            $inner .= $this->pXml((string) ($page['sector_title'] ?? ''), [
-                'size' => $titlePt,
-                'line' => (int) round($titlePt * 24),
-                'color' => $accentHex,
-                'spaceBefore' => 100,
-                'spaceAfter' => 100,
+            $headerRowCell = $this->cellXml($headerStripXml, $contentW, [
+                'fill' => 'FFFFFF',
+                'padV' => 150,
+                'padH' => $framePadH,
+                'valign' => 'top',
             ]);
 
-            // Exam Time pill table
+            // ---- Row 2: Center content (Ornamented Sector Title + Rounded Time Pill + Grades Card) ----
+            $centerInner = '';
+
+            // Ornamented Sector Title (matching .cover-sector-wrap)
+            $titleHalfPt = (int) round($titlePt * 2);
+            $ornamentHalfPt = (int) round(max(16.0, $titlePt * 0.50) * 2);
+            $titleLineTwips = (int) round($titlePt * 24);
+            $ornamentColor = $this->tintHex($accentHex, 0.45);
+            $sectorText = (string) ($page['sector_title'] ?? '');
+            $rFonts = '<w:rFonts w:ascii="' . self::FONT . '" w:hAnsi="' . self::FONT . '" w:cs="' . self::FONT . '" w:eastAsia="' . self::FONT . '"/>';
+            $ornRunPr = '<w:rPr>' . $rFonts . '<w:color w:val="' . $ornamentColor . '"/><w:sz w:val="' . $ornamentHalfPt . '"/><w:szCs w:val="' . $ornamentHalfPt . '"/><w:rtl/></w:rPr>';
+            $titleRunPr = '<w:rPr>' . $rFonts . '<w:color w:val="' . $accentHex . '"/><w:sz w:val="' . $titleHalfPt . '"/><w:szCs w:val="' . $titleHalfPt . '"/><w:rtl/></w:rPr>';
+            $centerInner .= '<w:p><w:pPr><w:bidi/><w:spacing w:before="40" w:after="' . $centerGap . '" w:line="' . $titleLineTwips . '" w:lineRule="exact"/><w:jc w:val="center"/></w:pPr>'
+                . '<w:r>' . $ornRunPr . '<w:t xml:space="preserve">───   </w:t></w:r>'
+                . '<w:r>' . $titleRunPr . '<w:t xml:space="preserve">' . $this->esc($sectorText) . '</w:t></w:r>'
+                . '<w:r>' . $ornRunPr . '<w:t xml:space="preserve">   ───</w:t></w:r>'
+                . '</w:p>';
+
+            // Centered True Pill-Shaped Exam Time Badge (adj=50000 => semicircular ends matching border-radius: 999px)
             $timeText = trim((string) ($page['time'] ?? ''));
             if ($timeText !== '') {
-                $timeW = (int) round($contentW * 0.32);
-                $timeCell = $this->cellXml(
-                    $this->pXml('کاتژمێر ' . $timeText, [
-                        'size' => $timePt,
-                        'line' => (int) round($timePt * 24),
-                        'color' => $accentHex,
-                    ]),
-                    $timeW,
-                    ['fill' => $tintHex, 'padV' => 55, 'padH' => 100, 'valign' => 'center']
-                );
-                $inner .= $this->tableXml([$timeW], $this->trXml([$timeCell], null, false, false), $softBorderHex, $softBorderHex);
-                $inner .= $this->spacerP(110);
+                $timeDisplay = 'کاتژمێر ' . $timeText;
+                $timePillW = max(50.0, min(80.0, mb_strlen($timeDisplay, 'UTF-8') * 3.6 + 14.0));
+                $timePillP = $this->pXml($timeDisplay, [
+                    'size' => $timePt,
+                    'line' => (int) round($timePt * 23),
+                    'color' => $accentHex,
+                    'align' => 'center',
+                ]);
+                $timeShapeRun = $this->roundedPillDrawingXml($timePillP, $timePillW, $timePillH, $tintHex, $softBorderHex, 1.2, 50000);
+                $centerInner .= '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="' . ($centerGap + 60) . '" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>' . $timeShapeRun . '</w:p>';
             }
 
-            // Active stages / departments and their student counts in a clean structured table
+            // Centered Grades Card (white card with right-aligned stage name & floating rounded tinted badge on left)
             if (!empty($grades)) {
-                $tableW = (int) round($contentW * 0.78);
-                $countColW = (int) round($tableW * 0.28);
-                $nameColW = $tableW - $countColW;
+                $cardTargetW = (int) round($innerContentW * 0.78);
+                $cardSideW = (int) floor(($innerContentW - $cardTargetW) / 2);
+                $countColW = 3000;
+                $nameColW = max(3000, $innerContentW - (2 * $cardSideW) - $countColW);
+
+                $cardOuterBdr = ['val' => 'single', 'sz' => 8, 'color' => 'CBD5E1'];
+                $rowDividerBdr = ['val' => 'single', 'sz' => 6, 'color' => 'E2E8F0'];
+
                 $gradeRowsXml = '';
                 foreach ($grades as $gIdx => $g) {
+                    $isFirst = $gIdx === 0;
+                    $isLast = $gIdx === ($gradeCount - 1);
                     $rowFill = $gIdx % 2 === 1 ? 'F8FAFC' : 'FFFFFF';
+                    $topBdr = $isFirst ? $cardOuterBdr : $rowDividerBdr;
+                    $botBdr = $isLast ? $cardOuterBdr : $rowDividerBdr;
+
+                    // In RTL <w:bidiVisual/> tables: borderLeft = start (RIGHT edge), borderRight = end (LEFT edge)
+                    $spR = $this->cellXml($this->emptyCellP(), $cardSideW, [
+                        'fill' => 'FFFFFF',
+                        'padV' => 0,
+                        'padH' => 0,
+                        'borderRight' => $cardOuterBdr,
+                    ]);
+                    $spL = $this->cellXml($this->emptyCellP(), $cardSideW, [
+                        'fill' => 'FFFFFF',
+                        'padV' => 0,
+                        'padH' => 0,
+                        'borderLeft' => $cardOuterBdr,
+                    ]);
+
                     $cName = $this->cellXml(
                         $this->pXml((string) ($g['label'] ?? ''), [
                             'size' => $gradePt,
                             'line' => (int) round($gradePt * 24),
                             'color' => '0F172A',
-                            'align' => 'right',
+                            'align' => 'start',
                         ]),
                         $nameColW,
-                        ['fill' => $rowFill, 'padV' => $gradePadV, 'padH' => 120, 'valign' => 'center']
+                        [
+                            'fill' => $rowFill,
+                            'padV' => $gradePadV,
+                            'padH' => 240,
+                            'valign' => 'center',
+                            'borderTop' => $topBdr,
+                            'borderBottom' => $botBdr,
+                            'borderLeft' => $cardOuterBdr,
+                        ]
                     );
+
+                    // Floating rounded count badge (adj=24000 matching border-radius: 6px)
+                    $badgeText = '(' . ($g['count_display'] ?? '٠') . ') خوێندکار';
+                    $badgeW = max(36.0, min(46.0, mb_strlen($badgeText, 'UTF-8') * 2.7 + 10.0));
+                    $badgeInnerP = $this->pXml($badgeText, [
+                        'size' => $badgePt,
+                        'line' => (int) round($badgePt * 23),
+                        'color' => $accentHex,
+                        'align' => 'center',
+                    ]);
+                    $badgeRun = $this->roundedPillDrawingXml($badgeInnerP, $badgeW, $badgeH, $tintHex, $softBorderHex, 0.75, 24000);
+                    $badgeWrapperP = '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="end"/></w:pPr>' . $badgeRun . '</w:p>';
+
                     $cCount = $this->cellXml(
-                        $this->pXml('(' . ($g['count_display'] ?? '٠') . ') خوێندکار', [
-                            'size' => $gradePt - 1.0,
-                            'line' => (int) round($gradePt * 24),
-                            'color' => $accentHex,
-                            'align' => 'center',
-                        ]),
+                        $badgeWrapperP,
                         $countColW,
-                        ['fill' => $tintHex, 'padV' => $gradePadV, 'padH' => 80, 'valign' => 'center']
+                        [
+                            'fill' => $rowFill,
+                            'padV' => max(36, $gradePadV - 18),
+                            'padH' => 200,
+                            'valign' => 'center',
+                            'borderTop' => $topBdr,
+                            'borderBottom' => $botBdr,
+                            'borderRight' => $cardOuterBdr,
+                        ]
                     );
-                    $gradeRowsXml .= $this->trXml([$cName, $cCount], null, false, false);
+
+                    $gradeRowsXml .= $this->trXml([$spR, $cName, $cCount, $spL], null, false, false);
                 }
-                $inner .= $this->tableXml([$nameColW, $countColW], $gradeRowsXml, 'CBD5E1', 'E2E8F0');
-                $inner .= $this->spacerP(130);
+
+                $centerInner .= $this->borderlessTableXml(
+                    [$cardSideW, $nameColW, $countColW, $cardSideW],
+                    $gradeRowsXml
+                );
             }
 
-            // Total students footer pill
-            $totalW = (int) round($contentW * 0.44);
-            $totalCell = $this->cellXml(
-                $this->pXml('کۆی گشتی (' . ($page['total_display'] ?? '٠') . ') خوێندکار', [
-                    'size' => $totalPt,
-                    'line' => (int) round($totalPt * 24),
-                    'color' => 'FFFFFF',
-                ]),
-                $totalW,
-                ['fill' => $accentHex, 'padV' => 70, 'padH' => 120, 'valign' => 'center']
-            );
-            $inner .= $this->tableXml([$totalW], $this->trXml([$totalCell], null, false, false), $accentHex, $accentHex);
-
-            $coverCell = $this->cellXml($inner, $contentW, [
+            $centerRowCell = $this->cellXml($centerInner, $contentW, [
                 'fill' => 'FFFFFF',
-                'padV' => 180,
-                'padH' => 260,
+                'padV' => 40,
+                'padH' => $framePadH,
                 'valign' => 'center',
             ]);
 
-            $rowXml = $this->trXml([$coverCell], $frameH, false, true);
-            $body .= $this->tableXml([$contentW], $rowXml, $accentHex, $accentHex);
+            // ---- Row 3: Centered Rounded Total Footer Pill (adj=22000 matching border-radius: 8px) ----
+            $totalText = 'کۆی گشتی (' . ($page['total_display'] ?? '٠') . ') خوێندکار';
+            $totalPillW = max(80.0, min(115.0, mb_strlen($totalText, 'UTF-8') * 3.4 + 16.0));
+            $totalInnerP = $this->pXml($totalText, [
+                'size' => $totalPt,
+                'line' => (int) round($totalPt * 23),
+                'color' => 'FFFFFF',
+                'align' => 'center',
+            ]);
+            $totalShapeRun = $this->roundedPillDrawingXml($totalInnerP, $totalPillW, $totalPillH, $accentHex, $accentHex, 0.75, 22000);
+            $footerPillP = '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>' . $totalShapeRun . '</w:p>';
+
+            $footerRowCell = $this->cellXml($footerPillP, $contentW, [
+                'fill' => 'FFFFFF',
+                'padV' => 140,
+                'padH' => $framePadH,
+                'valign' => 'bottom',
+            ]);
+
+            // Borderless 3-row layout table sitting cleanly inside the anchored rounded double frame
+            $frameRows = $this->trXml([$headerRowCell], $headerH, false, true)
+                . $this->trXml([$centerRowCell], $centerH, false, true)
+                . $this->trXml([$footerRowCell], $footerH, false, true);
+
+            $body .= $this->borderlessTableXml([$contentW], $frameRows);
         }
 
-        return $this->buildDocx($body, self::A4_H, self::A4_W, true, $margin);
+        $watermarkPath = public_path('images/logo/images.png');
+        return $this->buildDocx(
+            $body,
+            self::A4_H,
+            self::A4_W,
+            true,
+            $margin,
+            is_file($watermarkPath) ? $watermarkPath : null,
+            118,
+            9000
+        );
     }
 
     /**
      * Envelope Covers — "بەرگی زەرفەکان" (A4 Portrait, 1 cover per exam subject/stage group + day dividers)
+     * Matches exam_envelope_covers_print.blade.php design (header at top, clean divider-only rows, footer at bottom, watermark logo).
      */
     public function exportEnvelopeCoversDocx(ExamSchedule $schedule, array $pages): string
     {
@@ -1249,54 +1351,82 @@ class ExamWordExportService
             return $this->buildDocx($body, self::A4_W, self::A4_H, false, self::MARGIN);
         }
 
-        $margin = 440;
+        $margin = 454; // 8mm inset matching print border
         $contentW = self::A4_W - (2 * $margin);
-        $frameH = self::A4_H - (2 * $margin) - 260;
+        // Total frame height = 14750 twips (usable A4 height = 15930 twips => 1180 twips safety buffer for Word borders, header watermark & page-break paragraph)
+        $headerH = 2250;
+        $contentH = 11350;
+        $footerH = 1150;
+
         $yearText = $this->extractAcademicYearText((string) $schedule->title);
-        $yearDisplay = $yearText !== '' ? $yearText : '( ٢٠٢٦ – ٢٠٢٧ )';
+        $yearDisplay = $yearText !== '' ? ('( ' . $yearText . ' )') : '( ٢٠٢٦ – ٢٠٢٧ )';
 
         $body = '';
         foreach ($pages as $pIdx => $page) {
             if ($pIdx > 0) {
-                $body .= '<w:p><w:pPr><w:pageBreakBefore/><w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>';
+                $body .= '<w:p><w:pPr><w:pageBreakBefore/><w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr></w:p>';
             }
 
-            $inner = $this->pXml('تاقیکردنەوەی تیۆری', [
-                'size' => 24.0,
-                'line' => 540,
+            // Row 1: Header (Institute Name + Title + Subtitle + subtle bottom divider)
+            $headerInner = $this->pXml((string) $schedule->institute_name, [
+                'size' => 14.0,
+                'line' => 310,
                 'color' => '1E3A5F',
-                'spaceBefore' => 80,
+                'spaceBefore' => 40,
+                'spaceAfter' => 60,
+            ]);
+            $headerInner .= $this->pXml('تاقیکردنەوەی تیۆری', [
+                'size' => 27.0,
+                'line' => 590,
+                'color' => '0F172A',
                 'spaceAfter' => 30,
             ]);
-            $inner .= $this->pXml('نیوەی وەرزی یەکەم', [
-                'size' => 20.0,
-                'line' => 450,
+            $headerInner .= $this->pXml('نیوەی وەرزی یەکەم', [
+                'size' => 21.0,
+                'line' => 480,
                 'color' => '334155',
-                'spaceAfter' => 180,
-                'borderBottom' => '94A3B8',
-                'borderBottomSz' => 8,
+                'spaceAfter' => 60,
+                'borderBottom' => 'CBD5E1',
+                'borderBottomSz' => 12,
+            ]);
+            $headerCell = $this->cellXml($headerInner, $contentW, [
+                'fill' => 'FFFFFF',
+                'padV' => 130,
+                'padH' => 480,
+                'valign' => 'top',
             ]);
 
+            // Row 2: Main content (Day/Archive page OR Record fields)
             if (($page['type'] ?? 'record') === 'day') {
-                $dayTitle = trim((string) ($page['date'] ?? '')) . "\n" . trim((string) ($page['day_name'] ?? ''));
-                $inner .= $this->multiLineP($dayTitle, [
-                    'size' => 26.0,
-                    'line' => 620,
+                $middleInner = $this->pXml(trim((string) ($page['date'] ?? '')), [
+                    'size' => 36.0,
+                    'line' => 840,
                     'color' => '0F172A',
-                    'spaceBefore' => 420,
-                    'spaceAfter' => 260,
+                    'spaceBefore' => 1350,
+                    'spaceAfter' => 90,
+                ]);
+                $middleInner .= $this->pXml(trim((string) ($page['day_name'] ?? '')), [
+                    'size' => 36.0,
+                    'line' => 840,
+                    'color' => '0F172A',
+                    'spaceBefore' => 0,
+                    'spaceAfter' => 500,
                 ]);
                 if (!empty($page['archive'])) {
-                    $inner .= $this->pXml('ئەرشیف', [
-                        'size' => 38.0,
-                        'line' => 860,
+                    $middleInner .= $this->pXml('ئەرشیف', [
+                        'size' => 54.0,
+                        'line' => 1180,
                         'color' => '1E3A5F',
-                        'spaceBefore' => 240,
-                        'spaceAfter' => 320,
+                        'spaceBefore' => 850,
+                        'spaceAfter' => 160,
                     ]);
-                } else {
-                    $inner .= $this->spacerP(900);
                 }
+                $middleCell = $this->cellXml($middleInner, $contentW, [
+                    'fill' => 'FFFFFF',
+                    'padV' => 100,
+                    'padH' => 480,
+                    'valign' => 'top',
+                ]);
             } else {
                 $fieldRows = [
                     ['بەروار:', (string) ($page['date'] ?? '')],
@@ -1307,43 +1437,64 @@ class ExamWordExportService
                     ['ژمارە:', '( ' . (string) ($page['count'] ?? 0) . ' )'],
                 ];
 
-                $labelW = (int) round($contentW * 0.22);
-                $valW = $contentW - $labelW - 240;
+                $fieldsW = (int) round($contentW * 0.82); // ~155mm matching print
+                $labelW = 1950; // ~34mm matching print
+                $valW = max(2000, $fieldsW - $labelW);
                 $rowsXml = '';
                 foreach ($fieldRows as [$lbl, $val]) {
+                    $valLen = mb_strlen($val, 'UTF-8');
+                    $valPt = $valLen > 45 ? 18.0 : ($valLen > 32 ? 20.0 : 22.0);
+                    $valLine = (int) round($valPt * 25);
+
                     $cLbl = $this->cellXml(
-                        $this->pXml($lbl, ['size' => 19.0, 'line' => 440, 'color' => '1E3A5F', 'align' => 'right']),
+                        $this->pXml($lbl, ['size' => 22.0, 'line' => 540, 'color' => '1E3A5F', 'align' => 'right']),
                         $labelW,
-                        ['fill' => 'F8FAFC', 'padV' => 70, 'padH' => 80, 'valign' => 'center']
+                        ['fill' => 'FFFFFF', 'padV' => 110, 'padH' => 80, 'valign' => 'center']
                     );
                     $cVal = $this->cellXml(
-                        $this->pXml($val, ['size' => 19.0, 'line' => 440, 'color' => '0F172A', 'align' => 'center']),
+                        $this->pXml($val, ['size' => $valPt, 'line' => $valLine, 'color' => '0F172A', 'align' => 'center']),
                         $valW,
-                        ['fill' => 'FFFFFF', 'padV' => 70, 'padH' => 100, 'valign' => 'center']
+                        ['fill' => 'FFFFFF', 'padV' => 110, 'padH' => 100, 'valign' => 'center']
                     );
-                    $rowsXml .= $this->trXml([$cLbl, $cVal], 620, false, false);
+                    $rowsXml .= $this->trXml([$cLbl, $cVal], 860, false, false);
                 }
-                $inner .= $this->spacerP(120) . $this->tableXml([$labelW, $valW], $rowsXml, '94A3B8', 'CBD5E1') . $this->spacerP(160);
+
+                $middleInner = $this->spacerP(520)
+                    . $this->horizontalDividersTableXml([$labelW, $valW], $rowsXml, 'E2E8F0', 6);
+                $middleCell = $this->cellXml($middleInner, $contentW, [
+                    'fill' => 'FFFFFF',
+                    'padV' => 100,
+                    'padH' => 480,
+                    'valign' => 'top',
+                ]);
             }
 
-            $inner .= $this->pXml('ساڵی خوێندنی ' . $yearDisplay, [
-                'size' => 18.0,
-                'line' => 420,
+            // Row 3: Footer pinned to bottom with top border matching print
+            $footerInner = $this->pXml('ساڵی خوێندنی ' . $yearDisplay, [
+                'size' => 19.0,
+                'line' => 440,
                 'color' => '334155',
-                'spaceBefore' => 140,
+                'spaceBefore' => 100,
                 'spaceAfter' => 60,
+                'borderTop' => 'CBD5E1',
+                'borderTopSz' => 8,
+            ]);
+            $footerCell = $this->cellXml($footerInner, $contentW, [
+                'fill' => 'FFFFFF',
+                'padV' => 120,
+                'padH' => 480,
+                'valign' => 'bottom',
             ]);
 
-            $coverCell = $this->cellXml($inner, $contentW, [
-                'fill' => 'FFFFFF',
-                'padV' => 140,
-                'padH' => 180,
-                'valign' => 'center',
-            ]);
-            $body .= $this->tableXml([$contentW], $this->trXml([$coverCell], $frameH, false, true), '1E3A5F', '1E3A5F');
+            $frameRows = $this->trXml([$headerCell], $headerH, false, true)
+                . $this->trXml([$middleCell], $contentH, false, true)
+                . $this->trXml([$footerCell], $footerH, false, true);
+
+            $body .= $this->frameOnlyTableXml([$contentW], $frameRows, '1E3A5F', 16);
         }
 
-        return $this->buildDocx($body, self::A4_W, self::A4_H, false, $margin);
+        $watermarkPath = public_path('images/logo/images.png');
+        return $this->buildDocx($body, self::A4_W, self::A4_H, false, $margin, is_file($watermarkPath) ? $watermarkPath : null);
     }
 
     private function buildBookletCoverPageDocx(ExamSchedule $schedule, array $page, array $columnsByGrade, bool $pageBreakBefore): array
@@ -1524,7 +1675,7 @@ class ExamWordExportService
 
     private function registerWazaratLogoRelationship(): ?array
     {
-        $logoPath = public_path('images/logo/wazarat_logo.jpg');
+        $logoPath = public_path('images/logo/wazarat_logo.png');
         if (!is_file($logoPath)) {
             return null;
         }
@@ -1534,7 +1685,7 @@ class ExamWordExportService
             $this->pendingDocxMedia[$key] = [
                 'id' => 'rId' . $relNum,
                 'path' => $logoPath,
-                'target' => 'media/wazarat_logo.jpg',
+                'target' => 'media/wazarat_logo.png',
             ];
         }
         return $this->pendingDocxMedia[$key];
@@ -1567,16 +1718,39 @@ class ExamWordExportService
         return '<w:tbl>' . $tblPr . $grid . $rowsXml . '</w:tbl>';
     }
 
-    private function logoParagraphXml(?array $media, int $widthMm, int $heightMm, int $spaceBefore = 0, int $spaceAfter = 0): string
-    {
+    private function logoParagraphXml(
+        ?array $media,
+        int $widthMm,
+        int $heightMm,
+        int $spaceBefore = 0,
+        int $spaceAfter = 0,
+        string $align = 'center',
+        int $maxWidthMm = 0
+    ): string {
         if (!$media) {
             return '';
         }
-        $cx = (int) round($widthMm * 36000);
-        $cy = (int) round($heightMm * 36000);
+        $actualWidthMm = (float) $widthMm;
+        $actualHeightMm = (float) $heightMm;
+        if ($actualWidthMm <= 0 && $actualHeightMm > 0) {
+            $imgInfo = !empty($media['path']) && is_file($media['path']) ? @getimagesize($media['path']) : false;
+            if ($imgInfo && !empty($imgInfo[0]) && !empty($imgInfo[1])) {
+                $actualWidthMm = $actualHeightMm * ($imgInfo[0] / $imgInfo[1]);
+                if ($maxWidthMm > 0 && $actualWidthMm > $maxWidthMm) {
+                    $actualWidthMm = (float) $maxWidthMm;
+                    $actualHeightMm = $actualWidthMm * ($imgInfo[1] / $imgInfo[0]);
+                }
+            } else {
+                $actualWidthMm = $actualHeightMm;
+            }
+        }
+        $cx = (int) round($actualWidthMm * 36000);
+        $cy = (int) round($actualHeightMm * 36000);
         $rId = $media['id'];
         $docPrId = $this->drawingIdCounter++;
         $picName = basename($media['target'] ?? 'logo.png');
+        $jcMap = ['center' => 'center', 'right' => 'right', 'left' => 'left', 'start' => 'start', 'end' => 'end'];
+        $jc = $jcMap[$align] ?? 'center';
 
         $drawing = '<w:drawing>'
             . '<wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">'
@@ -1596,7 +1770,92 @@ class ExamWordExportService
             . '</wp:inline>'
             . '</w:drawing>';
 
-        return '<w:p><w:pPr><w:bidi/><w:spacing w:before="' . $spaceBefore . '" w:after="' . $spaceAfter . '" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr><w:r>' . $drawing . '</w:r></w:p>';
+        return '<w:p><w:pPr><w:bidi/><w:spacing w:before="' . $spaceBefore . '" w:after="' . $spaceAfter . '" w:line="240" w:lineRule="auto"/><w:jc w:val="' . $jc . '"/></w:pPr><w:r>' . $drawing . '</w:r></w:p>';
+    }
+
+    /**
+     * Inline DrawingML rounded-rectangle shape with centered text (pill / badge / button).
+     */
+    private function roundedPillDrawingXml(
+        string $innerParagraphXml,
+        float $widthMm,
+        float $heightMm,
+        string $fillHex,
+        string $borderHex,
+        float $borderPt = 1.0,
+        int $adj = 22000
+    ): string {
+        $cx = (int) round($widthMm * 36000);
+        $cy = (int) round($heightMm * 36000);
+        $lnW = (int) round($borderPt * 12700);
+        $docPrId = $this->drawingIdCounter++;
+        $fill = $this->cleanHex($fillHex, 'EFF6FF');
+        $bdr = $this->cleanHex($borderHex, '93C5FD');
+
+        return '<w:r><w:drawing>'
+            . '<wp:inline distT="0" distB="0" distL="0" distR="0">'
+            . '<wp:extent cx="' . $cx . '" cy="' . $cy . '"/>'
+            . '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+            . '<wp:docPr id="' . $docPrId . '" name="Pill ' . $docPrId . '"/>'
+            . '<wp:cNvGraphicFramePr/>'
+            . '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+            . '<wps:wsp>'
+            . '<wps:cNvSpPr/>'
+            . '<wps:spPr>'
+            . '<a:xfrm><a:off x="0" y="0"/><a:ext cx="' . $cx . '" cy="' . $cy . '"/></a:xfrm>'
+            . '<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ' . $adj . '"/></a:avLst></a:prstGeom>'
+            . '<a:solidFill><a:srgbClr val="' . $fill . '"/></a:solidFill>'
+            . '<a:ln w="' . $lnW . '"><a:solidFill><a:srgbClr val="' . $bdr . '"/></a:solidFill></a:ln>'
+            . '</wps:spPr>'
+            . '<wps:txbx><w:txbxContent>' . $innerParagraphXml . '</w:txbxContent></wps:txbx>'
+            . '<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="54000" tIns="12000" rIns="54000" bIns="12000" anchor="ctr" anchorCtr="0"><a:noAutofit/></wps:bodyPr>'
+            . '</wps:wsp>'
+            . '</a:graphicData></a:graphic>'
+            . '</wp:inline>'
+            . '</w:drawing></w:r>';
+    }
+
+    /**
+     * Behind-document anchored rounded-rectangle page border shape centered on the page.
+     */
+    private function pageFrameShapeAnchorXml(
+        float $widthMm,
+        float $heightMm,
+        string $borderHex,
+        float $borderPt,
+        int $adj,
+        int $relativeHeight
+    ): string {
+        $cx = (int) round($widthMm * 36000);
+        $cy = (int) round($heightMm * 36000);
+        $lnW = (int) round($borderPt * 12700);
+        $docPrId = $this->drawingIdCounter++;
+        $bdr = $this->cleanHex($borderHex, '1E3A5F');
+
+        return '<w:r><w:drawing>'
+            . '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="' . $relativeHeight . '" behindDoc="1" locked="0" layoutInCell="0" allowOverlap="1">'
+            . '<wp:simplePos x="0" y="0"/>'
+            . '<wp:positionH relativeFrom="page"><wp:align>center</wp:align></wp:positionH>'
+            . '<wp:positionV relativeFrom="page"><wp:align>center</wp:align></wp:positionV>'
+            . '<wp:extent cx="' . $cx . '" cy="' . $cy . '"/>'
+            . '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+            . '<wp:wrapNone/>'
+            . '<wp:docPr id="' . $docPrId . '" name="Frame ' . $docPrId . '"/>'
+            . '<wp:cNvGraphicFramePr/>'
+            . '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+            . '<wps:wsp>'
+            . '<wps:cNvSpPr/>'
+            . '<wps:spPr>'
+            . '<a:xfrm><a:off x="0" y="0"/><a:ext cx="' . $cx . '" cy="' . $cy . '"/></a:xfrm>'
+            . '<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ' . $adj . '"/></a:avLst></a:prstGeom>'
+            . '<a:noFill/>'
+            . '<a:ln w="' . $lnW . '"><a:solidFill><a:srgbClr val="' . $bdr . '"/></a:solidFill></a:ln>'
+            . '</wps:spPr>'
+            . '<wps:bodyPr/>'
+            . '</wps:wsp>'
+            . '</a:graphicData></a:graphic>'
+            . '</wp:anchor>'
+            . '</w:drawing></w:r>';
     }
 
     private function tintHex(string $hex, float $factor): string
@@ -1788,17 +2047,38 @@ class ExamWordExportService
         $spaceAfter = (int) ($opts['spaceAfter'] ?? 0);
         $lineVal = max(110, (int) ($opts['line'] ?? round($fontPt * 20.0 * 1.24)));
 
-        $jcMap = ['center' => 'center', 'right' => 'right', 'left' => 'left'];
+        $jcMap = ['center' => 'center', 'right' => 'right', 'left' => 'left', 'start' => 'start', 'end' => 'end'];
         $jc = $jcMap[$align] ?? 'center';
 
         $pPr = '<w:pPr>';
         if (!empty($opts['pageBreakBefore'])) {
             $pPr .= '<w:pageBreakBefore/>';
         }
-        if (!empty($opts['borderBottom'])) {
-            $bColor = $this->cleanHex($opts['borderBottom'], '94A3B8');
-            $bSz = (int) ($opts['borderBottomSz'] ?? 4);
-            $pPr .= '<w:pBdr><w:bottom w:val="single" w:sz="' . $bSz . '" w:space="2" w:color="' . $bColor . '"/></w:pBdr>';
+        if (!empty($opts['boxBorderColor'])) {
+            $boxColor = $this->cleanHex($opts['boxBorderColor'], '93C5FD');
+            $boxSz = (int) ($opts['boxBorderSz'] ?? 6);
+            $pPr .= '<w:pBdr>'
+                . '<w:top w:val="single" w:sz="' . $boxSz . '" w:space="4" w:color="' . $boxColor . '"/>'
+                . '<w:left w:val="single" w:sz="' . $boxSz . '" w:space="8" w:color="' . $boxColor . '"/>'
+                . '<w:bottom w:val="single" w:sz="' . $boxSz . '" w:space="4" w:color="' . $boxColor . '"/>'
+                . '<w:right w:val="single" w:sz="' . $boxSz . '" w:space="8" w:color="' . $boxColor . '"/>'
+                . '</w:pBdr>';
+        } elseif (!empty($opts['borderTop']) || !empty($opts['borderBottom'])) {
+            $pPr .= '<w:pBdr>';
+            if (!empty($opts['borderTop'])) {
+                $tColor = $this->cleanHex($opts['borderTop'], 'CBD5E1');
+                $tSz = (int) ($opts['borderTopSz'] ?? 6);
+                $pPr .= '<w:top w:val="single" w:sz="' . $tSz . '" w:space="6" w:color="' . $tColor . '"/>';
+            }
+            if (!empty($opts['borderBottom'])) {
+                $bColor = $this->cleanHex($opts['borderBottom'], '94A3B8');
+                $bSz = (int) ($opts['borderBottomSz'] ?? 4);
+                $pPr .= '<w:bottom w:val="single" w:sz="' . $bSz . '" w:space="4" w:color="' . $bColor . '"/>';
+            }
+            $pPr .= '</w:pBdr>';
+        }
+        if (!empty($opts['boxFill'])) {
+            $pPr .= '<w:shd w:val="clear" w:color="auto" w:fill="' . $this->cleanHex($opts['boxFill'], 'EFF6FF') . '"/>';
         }
         $pPr .= '<w:bidi/>';
         $pPr .= '<w:spacing w:before="' . $spaceBefore . '" w:after="' . $spaceAfter . '" w:line="' . $lineVal . '" w:lineRule="exact"/>';
@@ -1833,15 +2113,23 @@ class ExamWordExportService
                 $tcPr .= '<w:vMerge/>';
             }
         }
-        if (!empty($opts['borderTop']) || !empty($opts['borderBottom'])) {
+        if (!empty($opts['borderTop']) || !empty($opts['borderLeft']) || !empty($opts['borderBottom']) || !empty($opts['borderRight'])) {
             $tcPr .= '<w:tcBorders>';
             if (!empty($opts['borderTop'])) {
                 $b = $opts['borderTop'];
                 $tcPr .= '<w:top w:val="' . $b['val'] . '" w:sz="' . $b['sz'] . '" w:space="0" w:color="' . $b['color'] . '"/>';
             }
+            if (!empty($opts['borderLeft'])) {
+                $b = $opts['borderLeft'];
+                $tcPr .= '<w:left w:val="' . $b['val'] . '" w:sz="' . $b['sz'] . '" w:space="0" w:color="' . $b['color'] . '"/>';
+            }
             if (!empty($opts['borderBottom'])) {
                 $b = $opts['borderBottom'];
                 $tcPr .= '<w:bottom w:val="' . $b['val'] . '" w:sz="' . $b['sz'] . '" w:space="0" w:color="' . $b['color'] . '"/>';
+            }
+            if (!empty($opts['borderRight'])) {
+                $b = $opts['borderRight'];
+                $tcPr .= '<w:right w:val="' . $b['val'] . '" w:sz="' . $b['sz'] . '" w:space="0" w:color="' . $b['color'] . '"/>';
             }
             $tcPr .= '</w:tcBorders>';
         }
@@ -1864,7 +2152,7 @@ class ExamWordExportService
             $innerXml = $this->emptyCellP();
         } elseif (str_ends_with($innerXml, '</w:tbl>')) {
             // OOXML spec requires every <w:tc> to end with a <w:p> element after a nested <w:tbl>
-            $innerXml .= '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>';
+            $innerXml .= '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr></w:p>';
         }
 
         return '<w:tc>' . $tcPr . $innerXml . '</w:tc>';
@@ -1905,6 +2193,93 @@ class ExamWordExportService
             . '<w:right w:val="single" w:sz="12" w:space="0" w:color="' . $outerColor . '"/>'
             . '<w:insideH w:val="single" w:sz="6" w:space="0" w:color="' . $innerColor . '"/>'
             . '<w:insideV w:val="single" w:sz="6" w:space="0" w:color="' . $innerColor . '"/>'
+            . '</w:tblBorders>'
+            . '<w:tblLayout w:type="fixed"/>'
+            . '</w:tblPr>';
+
+        return '<w:tbl>' . $tblPr . $grid . $rowsXml . '</w:tbl>';
+    }
+
+    private function frameOnlyTableXml(array $colWidths, string $rowsXml, string $outerColor = '1E3A5F', int $outerSz = 16, string $borderVal = 'single'): string
+    {
+        $totalW = array_sum($colWidths);
+        $grid = '<w:tblGrid>';
+        foreach ($colWidths as $w) {
+            $grid .= '<w:gridCol w:w="' . $w . '"/>';
+        }
+        $grid .= '</w:tblGrid>';
+
+        $tblPr = '<w:tblPr>'
+            . '<w:bidiVisual/>'
+            . '<w:tblW w:w="' . $totalW . '" w:type="dxa"/>'
+            . '<w:jc w:val="center"/>'
+            . '<w:tblBorders>'
+            . '<w:top w:val="' . $borderVal . '" w:sz="' . $outerSz . '" w:space="0" w:color="' . $outerColor . '"/>'
+            . '<w:bottom w:val="' . $borderVal . '" w:sz="' . $outerSz . '" w:space="0" w:color="' . $outerColor . '"/>'
+            . '<w:left w:val="' . $borderVal . '" w:sz="' . $outerSz . '" w:space="0" w:color="' . $outerColor . '"/>'
+            . '<w:right w:val="' . $borderVal . '" w:sz="' . $outerSz . '" w:space="0" w:color="' . $outerColor . '"/>'
+            . '<w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '</w:tblBorders>'
+            . '<w:tblLayout w:type="fixed"/>'
+            . '</w:tblPr>';
+
+        return '<w:tbl>' . $tblPr . $grid . $rowsXml . '</w:tbl>';
+    }
+
+    private function cardTableXml(
+        array $colWidths,
+        string $rowsXml,
+        string $outerColor = 'CBD5E1',
+        int $outerSz = 8,
+        string $insideHColor = 'E2E8F0',
+        int $insideHSz = 6
+    ): string {
+        $totalW = array_sum($colWidths);
+        $grid = '<w:tblGrid>';
+        foreach ($colWidths as $w) {
+            $grid .= '<w:gridCol w:w="' . $w . '"/>';
+        }
+        $grid .= '</w:tblGrid>';
+
+        $tblPr = '<w:tblPr>'
+            . '<w:bidiVisual/>'
+            . '<w:tblW w:w="' . $totalW . '" w:type="dxa"/>'
+            . '<w:jc w:val="center"/>'
+            . '<w:tblBorders>'
+            . '<w:top w:val="single" w:sz="' . $outerSz . '" w:space="0" w:color="' . $outerColor . '"/>'
+            . '<w:bottom w:val="single" w:sz="' . $outerSz . '" w:space="0" w:color="' . $outerColor . '"/>'
+            . '<w:left w:val="single" w:sz="' . $outerSz . '" w:space="0" w:color="' . $outerColor . '"/>'
+            . '<w:right w:val="single" w:sz="' . $outerSz . '" w:space="0" w:color="' . $outerColor . '"/>'
+            . '<w:insideH w:val="single" w:sz="' . $insideHSz . '" w:space="0" w:color="' . $insideHColor . '"/>'
+            . '<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '</w:tblBorders>'
+            . '<w:tblLayout w:type="fixed"/>'
+            . '</w:tblPr>';
+
+        return '<w:tbl>' . $tblPr . $grid . $rowsXml . '</w:tbl>';
+    }
+
+    private function horizontalDividersTableXml(array $colWidths, string $rowsXml, string $dividerColor = 'E2E8F0', int $dividerSz = 6): string
+    {
+        $totalW = array_sum($colWidths);
+        $grid = '<w:tblGrid>';
+        foreach ($colWidths as $w) {
+            $grid .= '<w:gridCol w:w="' . $w . '"/>';
+        }
+        $grid .= '</w:tblGrid>';
+
+        $tblPr = '<w:tblPr>'
+            . '<w:bidiVisual/>'
+            . '<w:tblW w:w="' . $totalW . '" w:type="dxa"/>'
+            . '<w:jc w:val="center"/>'
+            . '<w:tblBorders>'
+            . '<w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '<w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '<w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '<w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            . '<w:insideH w:val="single" w:sz="' . $dividerSz . '" w:space="0" w:color="' . $dividerColor . '"/>'
+            . '<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
             . '</w:tblBorders>'
             . '<w:tblLayout w:type="fixed"/>'
             . '</w:tblPr>';
@@ -1964,21 +2339,33 @@ class ExamWordExportService
         return htmlspecialchars($clean, ENT_XML1 | ENT_QUOTES, 'UTF-8');
     }
 
-    private function buildDocx(string $bodyXml, int $pageW, int $pageH, bool $landscape, int $margin): string
-    {
+    private function buildDocx(
+        string $bodyXml,
+        int $pageW,
+        int $pageH,
+        bool $landscape,
+        int $margin,
+        ?string $watermarkLogoPath = null,
+        int $watermarkWidthMm = 130,
+        int $watermarkAlphaAmt = 8000
+    ): string {
         if (str_ends_with($bodyXml, '</w:tbl>')) {
             $bodyXml .= '<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:r></w:p>';
         }
 
+        $hasWatermark = $watermarkLogoPath !== null && is_file($watermarkLogoPath);
+        $headerRefXml = $hasWatermark ? '<w:headerReference w:type="default" r:id="rIdH1"/>' : '';
+
         $orientAttr = $landscape ? ' w:orient="landscape"' : '';
         $sectPr = '<w:sectPr>'
+            . $headerRefXml
             . '<w:pgSz w:w="' . $pageW . '" w:h="' . $pageH . '"' . $orientAttr . '/>'
             . '<w:pgMar w:top="' . $margin . '" w:right="' . $margin . '" w:bottom="' . $margin . '" w:left="' . $margin . '" w:header="140" w:footer="140" w:gutter="0"/>'
             . '<w:bidi/>'
             . '</w:sectPr>';
 
         $documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            . '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+            . '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
             . '<w:body>' . $bodyXml . $sectPr . '</w:body>'
             . '</w:document>';
 
@@ -2007,6 +2394,10 @@ class ExamWordExportService
             . '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>'
             . '</w:settings>';
 
+        $headerOverrideXml = $hasWatermark
+            ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>'
+            : '';
+
         $contentTypesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -2016,6 +2407,7 @@ class ExamWordExportService
             . '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
             . '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
             . '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
+            . $headerOverrideXml
             . '</Types>';
 
         $rootRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -2024,6 +2416,9 @@ class ExamWordExportService
             . '</Relationships>';
 
         $extraRels = '';
+        if ($hasWatermark) {
+            $extraRels .= '<Relationship Id="rIdH1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>';
+        }
         foreach ($this->pendingDocxMedia as $m) {
             $extraRels .= '<Relationship Id="' . $m['id'] . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="' . $m['target'] . '"/>';
         }
@@ -2052,6 +2447,42 @@ class ExamWordExportService
         $zip->addFromString('word/styles.xml', $stylesXml);
         $zip->addFromString('word/settings.xml', $settingsXml);
         $zip->addFromString('word/_rels/document.xml.rels', $docRelsXml);
+        if ($hasWatermark && $watermarkLogoPath !== null) {
+            $wmInfo = @getimagesize($watermarkLogoPath);
+            $wmW = (int) round($watermarkWidthMm * 36000);
+            $wmH = ($wmInfo && !empty($wmInfo[0]) && !empty($wmInfo[1]))
+                ? (int) round($wmW * ($wmInfo[1] / $wmInfo[0]))
+                : $wmW;
+            $wmDocPrId = $this->drawingIdCounter++;
+            $headerXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                . '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+                . '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:drawing>'
+                . '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251658240" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">'
+                . '<wp:simplePos x="0" y="0"/>'
+                . '<wp:positionH relativeFrom="page"><wp:align>center</wp:align></wp:positionH>'
+                . '<wp:positionV relativeFrom="page"><wp:align>center</wp:align></wp:positionV>'
+                . '<wp:extent cx="' . $wmW . '" cy="' . $wmH . '"/>'
+                . '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+                . '<wp:wrapNone/>'
+                . '<wp:docPr id="' . $wmDocPrId . '" name="Watermark"/>'
+                . '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>'
+                . '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+                . '<pic:pic>'
+                . '<pic:nvPicPr><pic:cNvPr id="' . $wmDocPrId . '" name="logo_watermark.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+                . '<pic:blipFill><a:blip r:embed="rId1"><a:alphaModFix amt="' . $watermarkAlphaAmt . '"/></a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+                . '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' . $wmW . '" cy="' . $wmH . '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
+                . '</pic:pic>'
+                . '</a:graphicData></a:graphic>'
+                . '</wp:anchor>'
+                . '</w:drawing></w:r></w:p></w:hdr>';
+            $headerRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo_watermark.png"/>'
+                . '</Relationships>';
+            $zip->addFromString('word/header1.xml', $headerXml);
+            $zip->addFromString('word/_rels/header1.xml.rels', $headerRelsXml);
+            $zip->addFromString('word/media/logo_watermark.png', (string) file_get_contents($watermarkLogoPath));
+        }
         foreach ($this->pendingDocxMedia as $m) {
             if (is_file($m['path'])) {
                 $zip->addFromString('word/' . $m['target'], (string) file_get_contents($m['path']));
