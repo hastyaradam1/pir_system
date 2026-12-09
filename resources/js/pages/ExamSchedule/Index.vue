@@ -3488,49 +3488,59 @@ const downloadEnvelopeCoversWord = async () => {
           💡 <strong>ئامۆژگاری دەستکاریکردن:</strong> کلیک لەسەر خانەیەک بکە بۆ گۆڕینەوەی شوێنەکەی لە هەمان ستووندا، یان <kbd class="rounded border border-blue-300 bg-white px-1.5 py-0.5 text-xs font-extrabold text-blue-900">Ctrl</kbd> + <strong>کلیک</strong> بکە بۆ دیاریکردنی چەند وانەیەک بەیەکەوە و گواستنەوەیان. هەروەها دەتوانیت بە <strong>ڕاکێشان (Drag)</strong> یان دوگمەکانی <strong>▶ / ◀</strong> لەسەر ناوی هەر قۆناغ یان بەشێک تەواوی ستوونەکە بگوازیتەوە.
         </div>
 
-        <!-- Multi-Selection Action Bar -->
-        <div
-          v-if="selectedCells.length > 0"
-          class="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-200 bg-indigo-50 px-5 py-2.5 text-sm text-indigo-950"
+        <!-- Multi-Selection Floating Action Bar (zero layout shift) -->
+        <Transition
+          enter-active-class="transition duration-200 ease-out"
+          enter-from-class="translate-y-4 opacity-0"
+          enter-to-class="translate-y-0 opacity-100"
+          leave-active-class="transition duration-150 ease-in"
+          leave-from-class="translate-y-0 opacity-100"
+          leave-to-class="translate-y-4 opacity-0"
         >
-          <div class="flex flex-wrap items-center gap-2 font-bold">
-            <span class="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-extrabold text-white">
-              {{ toKurdishDigits(selectedCells.length) }} وانە دیاریکراوە
-            </span>
-            <span class="text-indigo-800">
-              {{
-                selectedCells.length > 1
-                  ? 'کلیک لە هەر ڕۆژێک بکە (یان دوگمەکانی سەرەوە/خوارەوە) بۆ گواستنەوەی هەموویان بەیەکەوە'
-                  : 'Ctrl بگرە بۆ دیاریکردنی وانەی تر، یان کلیک لە ڕۆژێکی تر بکە بۆ گواستنەوە'
-              }}
-            </span>
+          <div
+            v-if="selectedCells.length > 0"
+            class="fixed bottom-5 left-1/2 z-40 flex w-[calc(100%-2rem)] max-w-4xl -translate-x-1/2 flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-white/95 px-4 py-3 text-sm text-indigo-950 shadow-2xl ring-1 ring-indigo-500/15 backdrop-blur-md"
+            dir="rtl"
+          >
+            <div class="flex flex-wrap items-center gap-2 font-bold">
+              <span class="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-extrabold text-white shadow-xs">
+                {{ toKurdishDigits(selectedCells.length) }} وانە دیاریکراوە
+              </span>
+              <span class="text-indigo-900">
+                {{
+                  selectedCells.length > 1
+                    ? 'کلیک لە هەر ڕۆژێک بکە (یان دوگمەکانی سەرەوە/خوارەوە) بۆ گواستنەوەی هەموویان بەیەکەوە'
+                    : 'Ctrl بگرە بۆ دیاریکردنی وانەی تر، یان کلیک لە ڕۆژێکی تر بکە بۆ گواستنەوە'
+                }}
+              </span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                :disabled="!canShiftSelectedUp"
+                @click="shiftSelectedCells(-1)"
+                class="rounded-lg border border-indigo-300 bg-indigo-50/70 px-3 py-1.5 text-xs font-bold text-indigo-800 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                ▲ بردنە سەرەوە (ڕۆژێک)
+              </button>
+              <button
+                type="button"
+                :disabled="!canShiftSelectedDown"
+                @click="shiftSelectedCells(1)"
+                class="rounded-lg border border-indigo-300 bg-indigo-50/70 px-3 py-1.5 text-xs font-bold text-indigo-800 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                ▼ بردنە خوارەوە (ڕۆژێک)
+              </button>
+              <button
+                type="button"
+                @click="clearSelectedCells"
+                class="rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-300"
+              >
+                ✕ هەڵوەشاندنەوە (Esc)
+              </button>
+            </div>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              :disabled="!canShiftSelectedUp"
-              @click="shiftSelectedCells(-1)"
-              class="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-bold text-indigo-800 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              ▲ بردنە سەرەوە (ڕۆژێک)
-            </button>
-            <button
-              type="button"
-              :disabled="!canShiftSelectedDown"
-              @click="shiftSelectedCells(1)"
-              class="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-bold text-indigo-800 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              ▼ بردنە خوارەوە (ڕۆژێک)
-            </button>
-            <button
-              type="button"
-              @click="clearSelectedCells"
-              class="rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-300"
-            >
-              ✕ هەڵوەشاندنەوە (Esc)
-            </button>
-          </div>
-        </div>
+        </Transition>
 
         <!-- Live Cross-Slot Conflict Banner -->
         <div
