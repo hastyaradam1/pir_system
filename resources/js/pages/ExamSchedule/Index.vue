@@ -1148,6 +1148,188 @@ const canShiftSelectedDown = computed(() => {
   return selectedCells.value.every((c) => c.rowIndex < maxIdx)
 })
 
+// Direct Pair & Unpair inside the Schedule Grid (Ctrl+Click or Drag & Drop)
+const draggingExamCell = ref(null) // { rowIndex, gradeId }
+const dragOverExamCell = ref(null) // { rowIndex, gradeId, mode: 'pair' | 'move' }
+
+const canPairSelected = computed(() => {
+  if (!scheduleData.value || selectedCells.value.length !== 2) return false
+  const [a, b] = selectedCells.value
+  if (a.gradeId !== b.gradeId || a.rowIndex === b.rowIndex) return false
+  const rows = scheduleData.value.rows || []
+  const cellA = rows[a.rowIndex]?.cells?.[a.gradeId]
+  const cellB = rows[b.rowIndex]?.cells?.[b.gradeId]
+  return cellA?.subjects?.length === 1 && cellB?.subjects?.length === 1
+})
+
+const canUnpairSelected = computed(() => {
+  if (!scheduleData.value || selectedCells.value.length !== 1) return false
+  const [c] = selectedCells.value
+  const cell = scheduleData.value.rows?.[c.rowIndex]?.cells?.[c.gradeId]
+  return (cell?.subjects?.length || 0) > 1
+})
+
+const pairTwoCells = (fromRowIdx, toRowIdx, gradeId) => {
+  if (!scheduleData.value) return false
+  const gKey = String(gradeId)
+  const rows = scheduleData.value.rows || []
+  if (
+    fromRowIdx === toRowIdx ||
+    fromRowIdx < 0 ||
+    toRowIdx < 0 ||
+    fromRowIdx >= rows.length ||
+    toRowIdx >= rows.length
+  ) {
+    return false
+  }
+  const fromCell = rows[fromRowIdx]?.cells?.[gKey]
+  const toCell = rows[toRowIdx]?.cells?.[gKey]
+  if (fromCell?.subjects?.length !== 1 || toCell?.subjects?.length !== 1) {
+    toast.warning('تەنها دوو وانەی تاک لە هەمان ستووندا دەتوانرێت هاوجووت بکرێن')
+    return false
+  }
+
+  const subFirst = toCell.subjects[0]
+  const subSecond = fromCell.subjects[0]
+
+  rows[toRowIdx].cells[gKey] = {
+    is_paired: true,
+    is_synced: false,
+    subjects: [subFirst, subSecond],
+  }
+  rows[fromRowIdx].cells[gKey] = null
+  clearSelectedCells()
+  toast.success(`وانەکانی «${subFirst.name}» و «${subSecond.name}» هاوجووت کران`)
+  return true
+}
+
+const pairSelectedCells = () => {
+  if (!canPairSelected.value) return
+  const [a, b] = selectedCells.value
+  const targetRow = Math.min(a.rowIndex, b.rowIndex)
+  const sourceRow = Math.max(a.rowIndex, b.rowIndex)
+  pairTwoCells(sourceRow, targetRow, a.gradeId)
+}
+
+const unpairCell = (rowIndex, gradeId) => {
+  if (!scheduleData.value) return false
+  const gKey = String(gradeId)
+  const rows = scheduleData.value.rows || []
+  const cell = rows[rowIndex]?.cells?.[gKey]
+  if (!cell || !cell.subjects || cell.subjects.length < 2) return false
+
+  let emptyRowIdx = -1
+  let bestDist = Infinity
+  for (let i = 0; i < rows.length; i++) {
+    if (i === rowIndex) continue
+    const candidate = rows[i]?.cells?.[gKey]
+    if (!candidate || !candidate.subjects || candidate.subjects.length === 0) {
+      const dist = Math.abs(i - rowIndex)
+      if (dist < bestDist) {
+        bestDist = dist
+        emptyRowIdx = i
+      }
+    }
+  }
+
+  if (emptyRowIdx === -1) {
+    toast.warning('هیچ ڕۆژێکی بەتاڵ لەم ستوونەدا نییە بۆ لێککردنەوە — سەرەتا ڕۆژێکی تر زیاد بکە یان خانەیەک بەتاڵ بکە')
+    return false
+  }
+
+  const keptSubject = cell.subjects[0]
+  const movedSubjects = cell.subjects.slice(1)
+
+  rows[rowIndex].cells[gKey] = {
+    is_paired: false,
+    is_synced: false,
+    subjects: [keptSubject],
+  }
+  rows[emptyRowIdx].cells[gKey] = {
+    is_paired: movedSubjects.length > 1,
+    is_synced: false,
+    subjects: movedSubjects,
+  }
+
+  clearSelectedCells()
+  const dayLabel = rows[emptyRowIdx]?.day_name
+    ? `${rows[emptyRowIdx].day_name} (${rows[emptyRowIdx].formatted_date || ''})`
+    : `ڕۆژی ${toKurdishDigits(emptyRowIdx + 1)}`
+  toast.success(`وانەی «${movedSubjects[0].name}» لە هاوجووتی لێککرایەوە و گواسترایەوە بۆ ${dayLabel}`)
+  return true
+}
+
+const unpairSelectedCell = () => {
+  if (!canUnpairSelected.value) return
+  const [c] = selectedCells.value
+  unpairCell(c.rowIndex, c.gradeId)
+}
+
+const onExamCellDragStart = (rowIndex, gradeId, event) => {
+  if (!scheduleData.value) return
+  const gKey = String(gradeId)
+  const cell = scheduleData.value.rows?.[rowIndex]?.cells?.[gKey]
+  if (!cell?.subjects?.length) {
+    event?.preventDefault()
+    return
+  }
+  draggingExamCell.value = { rowIndex, gradeId: gKey }
+  if (event?.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', `cell:${rowIndex}:${gKey}`)
+  }
+}
+
+const onExamCellDragOver = (rowIndex, gradeId, event) => {
+  if (!draggingExamCell.value) return
+  const gKey = String(gradeId)
+  if (draggingExamCell.value.gradeId !== gKey || draggingExamCell.value.rowIndex === rowIndex) {
+    return
+  }
+  const rows = scheduleData.value?.rows || []
+  const sourceCell = rows[draggingExamCell.value.rowIndex]?.cells?.[gKey]
+  const targetCell = rows[rowIndex]?.cells?.[gKey]
+  const canPair = sourceCell?.subjects?.length === 1 && targetCell?.subjects?.length === 1
+  const canMoveToEmpty = !targetCell?.subjects?.length
+
+  if (!canPair && !canMoveToEmpty) return
+
+  event.preventDefault()
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move'
+  }
+  dragOverExamCell.value = { rowIndex, gradeId: gKey, mode: canPair ? 'pair' : 'move' }
+}
+
+const onExamCellDrop = (rowIndex, gradeId, event) => {
+  event.preventDefault()
+  if (!draggingExamCell.value || !scheduleData.value) return
+  const gKey = String(gradeId)
+  const { rowIndex: fromRowIdx, gradeId: fromGradeId } = draggingExamCell.value
+  draggingExamCell.value = null
+  dragOverExamCell.value = null
+
+  if (fromGradeId !== gKey || fromRowIdx === rowIndex) return
+
+  const rows = scheduleData.value.rows || []
+  const sourceCell = rows[fromRowIdx]?.cells?.[gKey]
+  const targetCell = rows[rowIndex]?.cells?.[gKey]
+
+  if (sourceCell?.subjects?.length === 1 && targetCell?.subjects?.length === 1) {
+    pairTwoCells(fromRowIdx, rowIndex, gKey)
+  } else if (!targetCell?.subjects?.length) {
+    rows[rowIndex].cells[gKey] = sourceCell
+    rows[fromRowIdx].cells[gKey] = null
+    clearSelectedCells()
+    toast.info('شوێنی تاقیکردنەوەکە گواسترایەوە')
+  }
+}
+
+const onExamCellDragEnd = () => {
+  draggingExamCell.value = null
+  dragOverExamCell.value = null
+}
+
 const shiftSelectedCells = (delta, silent = false) => {
   if (!scheduleData.value || selectedCells.value.length === 0 || delta === 0) return false
   const rows = scheduleData.value.rows
@@ -3485,7 +3667,7 @@ const downloadEnvelopeCoversWord = async () => {
 
         <!-- Hint Bar -->
         <div class="border-b border-blue-100 bg-blue-50/70 px-5 py-2 text-sm text-blue-800">
-          💡 <strong>ئامۆژگاری دەستکاریکردن:</strong> کلیک لەسەر خانەیەک بکە بۆ گۆڕینەوەی شوێنەکەی لە هەمان ستووندا، یان <kbd class="rounded border border-blue-300 bg-white px-1.5 py-0.5 text-xs font-extrabold text-blue-900">Ctrl</kbd> + <strong>کلیک</strong> بکە بۆ دیاریکردنی چەند وانەیەک بەیەکەوە و گواستنەوەیان. هەروەها دەتوانیت بە <strong>ڕاکێشان (Drag)</strong> یان دوگمەکانی <strong>▶ / ◀</strong> لەسەر ناوی هەر قۆناغ یان بەشێک تەواوی ستوونەکە بگوازیتەوە.
+          💡 <strong>ئامۆژگاری دەستکاریکردن:</strong> کلیک لەسەر خانەیەک بکە بۆ گۆڕینەوەی شوێنەکەی، یان <kbd class="rounded border border-blue-300 bg-white px-1.5 py-0.5 text-xs font-extrabold text-blue-900">Ctrl</kbd> + <strong>کلیک</strong> بکە بۆ گواستنەوەی چەند وانەیەک یان <strong>هاوجووتکردنی دوو وانە</strong>. دەتوانیت وانەیەک <strong>ڕابکێشیتە سەر وانەیەکی تر</strong> بۆ هاوجووتکردن، یان کلیک لە <strong>✂️</strong> بکەیت بۆ لێککردنەوە. هەروەها بە <strong>ڕاکێشان (Drag)</strong> یان <strong>▶ / ◀</strong> لەسەر ناوی قۆناغ تەواوی ستوونەکە بگوازەرەوە.
         </div>
 
         <!-- Multi-Selection Floating Action Bar (zero layout shift) -->
@@ -3508,13 +3690,33 @@ const downloadEnvelopeCoversWord = async () => {
               </span>
               <span class="text-indigo-900">
                 {{
-                  selectedCells.length > 1
-                    ? 'کلیک لە هەر ڕۆژێک بکە (یان دوگمەکانی سەرەوە/خوارەوە) بۆ گواستنەوەی هەموویان بەیەکەوە'
-                    : 'Ctrl بگرە بۆ دیاریکردنی وانەی تر، یان کلیک لە ڕۆژێکی تر بکە بۆ گواستنەوە'
+                  canPairSelected
+                    ? 'دەتوانیت ئەم دوو وانەیە هاوجووت بکەیت یان بەیەکەوە بیانگوازیتەوە'
+                    : canUnpairSelected
+                      ? 'دەتوانیت ئەم دوو وانە هاوجووتە لێکبکەیتەوە یان شوێنەکەیان بگۆڕیت'
+                      : selectedCells.length > 1
+                        ? 'کلیک لە هەر ڕۆژێک بکە (یان دوگمەکانی سەرەوە/خوارەوە) بۆ گواستنەوەی هەموویان بەیەکەوە'
+                        : 'Ctrl بگرە بۆ دیاریکردنی وانەی تر، یان کلیک لە ڕۆژێکی تر بکە بۆ گواستنەوە'
                 }}
               </span>
             </div>
             <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-if="canPairSelected"
+                type="button"
+                @click="pairSelectedCells"
+                class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700"
+              >
+                🔗 هاوجووتکردن
+              </button>
+              <button
+                v-if="canUnpairSelected"
+                type="button"
+                @click="unpairSelectedCell"
+                class="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 shadow-xs transition hover:bg-amber-400"
+              >
+                ✂️ لێککردنەوە
+              </button>
               <button
                 type="button"
                 :disabled="!canShiftSelectedUp"
@@ -3766,10 +3968,19 @@ const downloadEnvelopeCoversWord = async () => {
                   <td
                     v-for="col in scheduleData.columns"
                     :key="row.date + '-' + col.grade_id"
+                    :draggable="Boolean(row.cells[String(col.grade_id)]?.subjects?.length)"
                     @click="handleCellClick(rIdx, col.grade_id, $event)"
+                    @dragstart="onExamCellDragStart(rIdx, col.grade_id, $event)"
+                    @dragover="onExamCellDragOver(rIdx, col.grade_id, $event)"
+                    @drop="onExamCellDrop(rIdx, col.grade_id, $event)"
+                    @dragend="onExamCellDragEnd"
                     @mouseenter="onCellEnter(row.cells[String(col.grade_id)])"
                     @mouseleave="onCellLeave"
                     :style="
+                      !(
+                        dragOverExamCell?.rowIndex === rIdx &&
+                        dragOverExamCell?.gradeId === String(col.grade_id)
+                      ) &&
                       !isCellSelected(rIdx, col.grade_id) &&
                       !isCellHighlightedByTeacher(row.cells[String(col.grade_id)]) &&
                       col.bg_color
@@ -3777,14 +3988,19 @@ const downloadEnvelopeCoversWord = async () => {
                         : {}
                     "
                     :class="[
-                      'cursor-pointer border border-slate-300 p-0 align-middle transition select-none',
-                      isCellSelected(rIdx, col.grade_id)
-                        ? 'bg-blue-200 ring-2 ring-blue-600 ring-inset'
-                        : isCellHighlightedByTeacher(row.cells[String(col.grade_id)])
-                          ? 'bg-amber-200'
-                          : isCellInCrossSlotConflict(rIdx, col.grade_id)
-                            ? 'ring-2 ring-red-500 ring-inset hover:brightness-95'
-                            : 'hover:brightness-95',
+                      'group relative cursor-pointer border border-slate-300 p-0 align-middle transition select-none',
+                      dragOverExamCell?.rowIndex === rIdx &&
+                      dragOverExamCell?.gradeId === String(col.grade_id)
+                        ? dragOverExamCell.mode === 'pair'
+                          ? 'bg-emerald-100 ring-2 ring-emerald-600 ring-inset'
+                          : 'bg-indigo-100 ring-2 ring-indigo-500 ring-inset'
+                        : isCellSelected(rIdx, col.grade_id)
+                          ? 'bg-blue-200 ring-2 ring-blue-600 ring-inset'
+                          : isCellHighlightedByTeacher(row.cells[String(col.grade_id)])
+                            ? 'bg-amber-200'
+                            : isCellInCrossSlotConflict(rIdx, col.grade_id)
+                              ? 'ring-2 ring-red-500 ring-inset hover:brightness-95'
+                              : 'hover:brightness-95',
                     ]"
                   >
                     <template v-if="row.cells[String(col.grade_id)]?.subjects?.length">
@@ -3803,8 +4019,16 @@ const downloadEnvelopeCoversWord = async () => {
                         </div>
                       </div>
 
-                      <!-- Paired cell (2 subjects stacked cleanly) -->
-                      <div v-else class="divide-y divide-dashed divide-slate-400">
+                      <!-- Paired cell (2 subjects stacked cleanly with quick unpair button) -->
+                      <div v-else class="relative divide-y divide-dashed divide-slate-400">
+                        <button
+                          type="button"
+                          @click.stop="unpairCell(rIdx, col.grade_id)"
+                          title="لێککردنەوە لە هاوجووتی"
+                          class="absolute top-1 left-1 z-10 rounded-md border border-amber-300 bg-amber-50/95 px-1.5 py-0.5 text-[11px] font-bold text-amber-800 opacity-0 shadow-xs transition hover:bg-amber-200 group-hover:opacity-100"
+                        >
+                          ✂️
+                        </button>
                         <div
                           v-for="sub in row.cells[String(col.grade_id)].subjects"
                           :key="sub.id"
