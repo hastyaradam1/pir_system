@@ -1497,23 +1497,20 @@ class ProctoringScheduleGeneratorService
             ));
 
         $pages = [];
-        $showAll = ($dateFilter === null || $dateFilter === '' || $dateFilter === 'all');
 
-        foreach ($selectedGroups as $idx => $dg) {
-            if (!$showAll || $idx > 0) {
-                $pages[] = [
-                    'type' => 'day',
-                    'archive' => true,
-                    'date' => $dg['date'],
-                    'day_name' => $dg['day_name'],
-                ];
-                $pages[] = [
-                    'type' => 'day',
-                    'archive' => false,
-                    'date' => $dg['date'],
-                    'day_name' => $dg['day_name'],
-                ];
-            }
+        foreach ($selectedGroups as $dg) {
+            $pages[] = [
+                'type' => 'day',
+                'archive' => true,
+                'date' => $dg['date'],
+                'day_name' => $dg['day_name'],
+            ];
+            $pages[] = [
+                'type' => 'day',
+                'archive' => false,
+                'date' => $dg['date'],
+                'day_name' => $dg['day_name'],
+            ];
 
             foreach ($dg['groups'] as $grp) {
                 $stageText = implode(' + ', $grp['stages']);
