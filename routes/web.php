@@ -32,6 +32,7 @@ use App\Http\Controllers\StudentGraduationController;
 use App\Http\Controllers\QuizController;
 use App\Http\Controllers\RoomAllocationController;
 use App\Http\Controllers\ExamScheduleController;
+use App\Http\Controllers\ExamPaperController;
 use App\Http\Controllers\StudentFreeFeeController;
 use App\Http\Controllers\StudentStatusController;
 use Illuminate\Http\Request;
@@ -436,6 +437,20 @@ Route::group(['middleware' => ['auth', 'role:Teacher']], function () {
 
 
     Route::get('/teacher/subjects/{subject}/quizzes', [QuizController::class, 'index'])->name('teacher.subject.quizzes');
+
+    // Teacher Exam Papers (Theory & Practical)
+    Route::prefix('/teacher/subjects/{subject}/exam-papers')->name('teacher.subject.exam-papers.')->group(function () {
+        Route::get('/', [ExamPaperController::class, 'index'])->name('index');
+        Route::get('/create', [ExamPaperController::class, 'create'])->name('create');
+        Route::post('/', [ExamPaperController::class, 'store'])->name('store');
+        Route::post('/upload-image', [ExamPaperController::class, 'uploadImage'])->name('upload-image');
+        Route::get('/{examPaper}/edit', [ExamPaperController::class, 'edit'])->name('edit');
+        Route::put('/{examPaper}', [ExamPaperController::class, 'update'])->name('update');
+        Route::post('/{examPaper}/duplicate', [ExamPaperController::class, 'duplicate'])->name('duplicate');
+        Route::delete('/{examPaper}', [ExamPaperController::class, 'destroy'])->name('destroy');
+        Route::get('/{examPaper}/print', [ExamPaperController::class, 'print'])->name('print');
+        Route::get('/{examPaper}/word', [ExamPaperController::class, 'exportWord'])->name('word');
+    });
     Route::get('/teacher/subjects/{subject}/quizzes/create', [QuizController::class, 'create'])->name('teacher.subject.quizzes.create');
     Route::post('/teacher/subjects/{subject}/quizzes', [QuizController::class, 'store'])->name('teacher.subject.quizzes.store');
     Route::get('/teacher/subjects/{subject}/quizzes/{quiz}/edit', [QuizController::class, 'edit'])->name('teacher.subject.quizzes.edit');

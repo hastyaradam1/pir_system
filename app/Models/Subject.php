@@ -56,4 +56,9 @@ class Subject extends Model
     {
         return $this->hasMany(TeacherUpload::class);
     }
+
+    public function examPapers()
+    {
+        return $this->hasMany(ExamPaper::class);
+    }
 }

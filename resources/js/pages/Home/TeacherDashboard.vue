@@ -258,6 +258,13 @@ function takeJointQuiz() {
                       >
                         📝 کویزەکان
                       </Link>
+
+                      <Link
+                        :href="route('teacher.subject.exam-papers.index', subject.id)"
+                        class="inline-flex items-center gap-1 bg-sky-50 text-sky-900 border border-sky-200 text- font-semibold px-2.5 py-2 rounded-lg hover:bg-sky-600 hover:text-white transition whitespace-nowrap"
+                      >
+                        📄 پرسیاری تاقیکردنەوە
+                      </Link>
                     </div>
                   </td>
                 </tr>
@@ -356,6 +363,13 @@ function takeJointQuiz() {
                   📖 پلان
                 </Link>
               </div>
+
+              <Link
+                :href="route('teacher.subject.exam-papers.index', subject.id)"
+                class="bg-sky-50 text-sky-800 border border-sky-200 text-xs font-semibold text-center py-2.5 rounded-xl hover:bg-sky-600 hover:text-white transition"
+              >
+                📄 پرسیاری تاقیکردنەوە
+              </Link>
             </div>
           </div>
         </div>

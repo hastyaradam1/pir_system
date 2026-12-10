@@ -43,6 +43,11 @@ class Teacher extends Model
         return $this->hasMany(TeacherUpload::class);
     }
 
+    public function examPapers()
+    {
+        return $this->hasMany(ExamPaper::class);
+    }
+
 
 
     public function students()
