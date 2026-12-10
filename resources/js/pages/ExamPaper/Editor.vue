@@ -476,6 +476,11 @@ function localizeDigits(val, lang) {
   return str.replace(/\d/g, (d) => map[Number(d)]);
 }
 
+function formatAcademicYear(val) {
+  const raw = String(val ?? '2026 – 2027').trim().replace(/^[()\s]+|[()\s]+$/g, '');
+  return raw.replace(/\s*([–\-])\s*/g, ' $1 ');
+}
+
 function fmtNum(val) {
   const n = parseFloat(val) || 0;
   const clean = Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
@@ -492,6 +497,11 @@ function formatMarksLabel(m) {
 function capitalizeEnglishWords(text, lang) {
   const str = String(text ?? '');
   if (lang !== 'en') return str;
+  return str.replace(/\b([a-zA-Z])/g, (ch) => ch.toUpperCase());
+}
+
+function capitalizeHeaderFieldWords(text) {
+  const str = String(text ?? '');
   return str.replace(/\b([a-zA-Z])/g, (ch) => ch.toUpperCase());
 }
 
@@ -733,7 +743,8 @@ function questionTypeName(type) {
               <div>
                 <label class="block text-sm font-bold text-slate-700 mb-1.5">ناوی پەیمانگە</label>
                 <input
-                  v-model="form.institute_name"
+                  :value="form.institute_name"
+                  @input="form.institute_name = capitalizeHeaderFieldWords($event.target.value)"
                   type="text"
                   class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:border-indigo-500 focus:ring-indigo-500"
                 />
@@ -741,7 +752,8 @@ function questionTypeName(type) {
               <div>
                 <label class="block text-sm font-bold text-slate-700 mb-1.5">ناونیشانی تاقیکردنەوە</label>
                 <input
-                  v-model="form.title"
+                  :value="form.title"
+                  @input="form.title = capitalizeHeaderFieldWords($event.target.value)"
                   type="text"
                   placeholder="First Course Exam"
                   class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:border-indigo-500 focus:ring-indigo-500"
@@ -750,7 +762,8 @@ function questionTypeName(type) {
               <div>
                 <label class="block text-sm font-bold text-slate-700 mb-1.5">قۆناغ و بەش (Stage)</label>
                 <input
-                  v-model="form.stage_label"
+                  :value="form.stage_label"
+                  @input="form.stage_label = capitalizeHeaderFieldWords($event.target.value)"
                   type="text"
                   placeholder="5th Programming"
                   class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:border-indigo-500 focus:ring-indigo-500"
@@ -759,7 +772,8 @@ function questionTypeName(type) {
               <div>
                 <label class="block text-sm font-bold text-slate-700 mb-1.5">ناوی بابەت (Subject)</label>
                 <input
-                  v-model="form.subject_label"
+                  :value="form.subject_label"
+                  @input="form.subject_label = capitalizeHeaderFieldWords($event.target.value)"
                   type="text"
                   class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:border-indigo-500 focus:ring-indigo-500"
                 />
@@ -767,7 +781,8 @@ function questionTypeName(type) {
               <div>
                 <label class="block text-sm font-bold text-slate-700 mb-1.5">کاتی تاقیکردنەوە (Time)</label>
                 <input
-                  v-model="form.exam_time"
+                  :value="form.exam_time"
+                  @input="form.exam_time = capitalizeHeaderFieldWords($event.target.value)"
                   type="text"
                   placeholder="1 Hour"
                   class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:border-indigo-500 focus:ring-indigo-500"
@@ -1468,15 +1483,15 @@ function questionTypeName(type) {
                 <div class="relative border-[3px] border-black px-3 py-1.5">
                   <div class="grid grid-cols-[1.18fr_0.75fr_1.17fr] items-center gap-2">
                     <!-- Start Column: Institute, Stage, Exam Title, Name & Group -->
-                    <div class="space-y-0.5 min-w-0" :class="isRtl ? 'text-right' : 'text-left'">
-                      <div class="font-bold text-[1.05em] leading-snug">{{ form.institute_name }}</div>
-                      <div class="font-bold text-[1.02em] leading-snug">{{ previewLabels.stage }} {{ form.stage_label || '—' }}</div>
-                      <div class="font-bold text-[1.02em] leading-snug">{{ previewTitleWithType }}</div>
-                      <div v-if="form.show_student_info" class="font-bold text-[0.98em] leading-snug pt-0.5 flex items-baseline gap-0.5 w-[calc(100%+36px)] relative z-10">
+                    <div class="space-y-0.5 min-w-0 leading-[1.15]" :class="isRtl ? 'text-right' : 'text-left'">
+                      <div class="font-bold text-[1.05em] leading-[1.15]">{{ form.institute_name }}</div>
+                      <div class="font-bold text-[1.02em] leading-[1.15]">{{ previewLabels.stage }} {{ form.stage_label || '—' }}</div>
+                      <div class="font-bold text-[1.02em] leading-[1.15]">{{ previewTitleWithType }}</div>
+                      <div v-if="form.show_student_info" class="font-bold text-[0.98em] leading-[1.15] pt-0.5 flex items-baseline gap-0.5 w-[calc(100%+36px)] relative z-10">
                         <span class="shrink-0">{{ previewLabels.name }}</span>
                         <span class="flex-1 min-w-[125px] border-b-[2.5px] border-dotted border-black"></span>
                         <span class="shrink-0 ps-1">{{ previewLabels.group }}</span>
-                        <span class="w-7 shrink-0 border-b-[2.5px] border-dotted border-black"></span>
+                        <span class="w-4 shrink-0 border-b-[2.5px] border-dotted border-black"></span>
                       </div>
                     </div>
 
@@ -1486,21 +1501,21 @@ function questionTypeName(type) {
                     </div>
 
                     <!-- End Column: Subject, Time, Date, Year -->
-                    <div class="space-y-0.5 min-w-0" :class="isRtl ? 'text-right pr-3' : 'text-left pl-3'">
-                      <div class="font-bold text-[1.02em] leading-snug">{{ previewLabels.subject }} {{ form.subject_label || '—' }}</div>
-                      <div class="font-bold text-[1.02em] leading-snug">{{ previewLabels.time }} {{ localizeDigits(form.exam_time || '1 Hour', form.language) }}</div>
-                      <div class="font-bold text-[1.02em] leading-snug">{{ previewLabels.date }} {{ formattedPreviewDate }}</div>
-                      <div class="font-bold text-[1.02em] leading-snug">
-                        <template v-if="form.language === 'en'">{{ previewLabels.year }} ({{ form.academic_year }})</template>
-                        <template v-else>{{ previewLabels.year }} {{ localizeDigits(form.academic_year, form.language) }}</template>
-                      </div>
+                    <div class="space-y-0.5 min-w-0 leading-[1.15]" :class="isRtl ? 'text-right pr-3' : 'text-left pl-3'">
+                      <div class="font-bold text-[1.02em] leading-[1.15]">{{ previewLabels.subject }} {{ form.subject_label || '—' }}</div>
+                      <div class="font-bold text-[1.02em] leading-[1.15]">{{ previewLabels.time }} {{ localizeDigits(form.exam_time || '1 Hour', form.language) }}</div>
+                      <div class="font-bold text-[1.02em] leading-[1.15]">{{ previewLabels.date }} {{ formattedPreviewDate }}</div>
+                      <div class="font-bold text-[1.02em] leading-[1.15]">
+                      <template v-if="form.language === 'en'">{{ previewLabels.year }} ({{ formatAcademicYear(form.academic_year) }})</template>
+                      <template v-else>{{ previewLabels.year }} <bdi dir="ltr">({{ localizeDigits(formatAcademicYear(form.academic_year), form.language) }})</bdi></template>
+                    </div>
                     </div>
                   </div>
 
                   <!-- Overlapping Score Circle on Bottom-End Border -->
                   <div
                     class="w-[84px] h-[84px] rounded-full border border-black bg-transparent flex flex-col justify-end items-center pb-3 absolute -bottom-[43px] z-10 pointer-events-none"
-                    :class="isRtl ? 'left-2' : 'right-2'"
+                    :class="isRtl ? 'left-1' : 'right-1'"
                   >
                     <span class="font-semibold text-[1.05em] leading-none">{{ fmtNum(form.total_marks) }}</span>
                   </div>

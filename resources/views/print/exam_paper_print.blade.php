@@ -23,8 +23,8 @@
     };
 
     $dateStr = $paper->exam_date ? $locNum($paper->exam_date->format('d / m / Y')) : '___ / ___ / _____';
-    $yearStr = trim((string) $paper->academic_year) ?: '2026–2027';
-    $yearCompact = (string) preg_replace('/\s*([–\-])\s*/u', '$1', $yearStr);
+    $yearStr = trim((string) $paper->academic_year) ?: '2026 – 2027';
+    $yearSpaced = (string) preg_replace('/\s*([–\-])\s*/u', ' $1 ', trim($yearStr, " \t\n\r\0\x0B()"));
 
     $fmtNum = function ($n) use ($locNum): string {
         $f = (float) $n;
@@ -248,20 +248,24 @@
             font-size: {{ $fontSize + 0.5 }}pt;
             font-weight: 700;
             color: #000000;
-            line-height: 1.4;
+            line-height: 1.04;
+            margin: 0;
+            padding: 0;
             overflow-wrap: break-word;
         }
 
         .hdr-year-line {
             white-space: nowrap;
-            padding-{{ $isRtl ? 'left' : 'right' }}: 68px;
+            margin-bottom: 0;
+            padding-{{ $isRtl ? 'left' : 'right' }}: 56px;
         }
 
         .hdr-student-row {
             font-size: {{ $fontSize }}pt;
             font-weight: 700;
             color: #000000;
-            margin-top: 2px;
+            line-height: 1.04;
+            margin-top: 0;
             display: flex;
             align-items: baseline;
             gap: 3px;
@@ -279,7 +283,7 @@
         }
 
         .hdr-dots-group {
-            width: 30px;
+            width: 18px;
             flex-shrink: 0;
             border-bottom: 2.2px dotted #000000;
             display: inline-block;
@@ -289,7 +293,7 @@
         .score-circle {
             position: absolute;
             bottom: -43px;
-            {{ $isRtl ? 'left: 8px;' : 'right: 8px;' }}
+            {{ $isRtl ? 'left: 4px;' : 'right: 4px;' }}
             width: 84px;
             height: 84px;
             border-radius: 50%;
@@ -667,9 +671,9 @@
                     <div class="hdr-line">{{ $labels['date'] }} <bdi dir="ltr">{{ $dateStr }}</bdi></div>
                     <div class="hdr-line hdr-year-line">
                         @if($lang === 'en')
-                            {{ $labels['year'] }} ({{ $yearCompact }})
+                            {{ $labels['year'] }} ({{ $yearSpaced }})
                         @else
-                            {{ $labels['year'] }} <bdi dir="ltr">{{ $locNum($yearCompact) }}</bdi>
+                            {{ $labels['year'] }} <bdi dir="ltr">({{ $locNum($yearSpaced) }})</bdi>
                         @endif
                     </div>
                 </div>

@@ -184,30 +184,30 @@ class ExamPaperWordExportService
         }
 
         $dateStr = $paper->exam_date ? $this->localizeDigits($paper->exam_date->format('d / m / Y'), $lang) : '___ / ___ / _____';
-        $yearStr = trim((string) $paper->academic_year) ?: '2026–2027';
-        $yearCompact = (string) preg_replace('/\s*([–\-])\s*/u', '$1', $yearStr);
+        $yearStr = trim((string) $paper->academic_year) ?: '2026 – 2027';
+        $yearSpaced = (string) preg_replace('/\s*([–\-])\s*/u', ' $1 ', trim($yearStr, " \t\n\r\0\x0B()"));
 
         $nameDotsCount = $isRtl
-            ? max(14, min(24, (int) round(19 * (14 / max(9, $baseSize)))))
-            : max(22, min(38, (int) round(31 * (14 / max(9, $baseSize)))));
+            ? max(24, min(38, (int) round(32 * (14 / max(9, $baseSize)))))
+            : max(22, min(35, (int) round(29 * (14 / max(9, $baseSize)))));
         $nameDots = str_repeat('.', $nameDotsCount);
 
         if ($lang === 'ku') {
-            $lblName = 'ناو:' . $nameDots . ' گرووپ:.....';
+            $lblName = 'ناو:' . $nameDots . ' گرووپ:...';
             $lblStage = 'قۆناغ: ';
             $lblSubject = 'بابەت: ';
             $lblTime = 'کات: ';
             $lblDate = 'بەروار: ';
             $lblYear = 'ساڵی خوێندن: ';
         } elseif ($lang === 'ar') {
-            $lblName = 'الاسم:' . $nameDots . ' المجموعة:.....';
+            $lblName = 'الاسم:' . $nameDots . ' المجموعة:...';
             $lblStage = 'المرحلة: ';
             $lblSubject = 'المادة: ';
             $lblTime = 'الوقت: ';
             $lblDate = 'التاريخ: ';
             $lblYear = 'السنة الدراسية: ';
         } else {
-            $lblName = 'Name:' . $nameDots . ' Group:.....';
+            $lblName = 'Name:' . $nameDots . ' Group:...';
             $lblStage = 'Stage: ';
             $lblSubject = 'Subject: ';
             $lblTime = 'Time: ';
@@ -217,19 +217,19 @@ class ExamPaperWordExportService
 
         $textAlign = $isRtlContent ? 'right' : 'left';
 
-        // Column 1 (Start): Institute, Stage, Exam Title, Name & Group
+        // Column 1 (Start): Institute, Stage, Exam Title, Name & Group (1.15 line spacing = 276 in OOXML auto)
         $col1Content = $this->pXml((string) $paper->institute_name, [
-            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 30,
+            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 15, 'line' => 276,
         ]);
         $col1Content .= $this->pXml($lblStage . (trim((string) $paper->stage_label) ?: '—'), [
-            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 30,
+            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 15, 'line' => 276,
         ]);
         $col1Content .= $this->pXml($titleText, [
-            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 30,
+            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 15, 'line' => 276,
         ]);
         if ($paper->show_student_info) {
             $nameLineOpts = [
-                'font' => $font, 'size' => $baseSize, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 10, 'indentEnd' => 0,
+                'font' => $font, 'size' => $baseSize, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 10, 'indentEnd' => 0, 'line' => 276,
             ];
             $col1Content .= $this->pXml($lblName, $nameLineOpts);
         }
@@ -250,22 +250,22 @@ class ExamPaperWordExportService
 
         // Column 3 (End): Subject, Time, Date, Year + Overlapping Score Circle VML Shape
         $yearDisplay = $lang === 'en'
-            ? ($lblYear . '(' . $yearCompact . ')')
-            : ($lblYear . $this->localizeDigits($yearCompact, $lang));
+            ? ($lblYear . '(' . $yearSpaced . ')')
+            : ($lblYear . '(' . $this->localizeDigits($yearSpaced, $lang) . ')');
         $timeDisplay = $this->localizeDigits(trim((string) $paper->exam_time) ?: '1 Hour', $lang);
         $col3Content = $this->pXml($lblSubject . (trim((string) $paper->subject_label) ?: '—'), [
-            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 30,
+            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 15, 'line' => 276,
         ]);
         $col3Content .= $this->pXml($lblTime . $timeDisplay, [
-            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 30,
+            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 15, 'line' => 276,
         ]);
         $col3Content .= $this->pXml($lblDate . $dateStr, [
-            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 30,
+            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 15, 'line' => 276,
         ]);
 
         // Reserve end-edge space on the last line so it never collides with the top half of the score circle
         $col3Content .= $this->pXml($yearDisplay, [
-            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 10, 'indentEnd' => 900,
+            'font' => $font, 'size' => $baseSize + 0.5, 'bold' => true, 'align' => $textAlign, 'rtl' => $isRtlContent, 'after' => 10, 'indentEnd' => 760, 'line' => 276,
         ]);
 
         // In RTL documents, swap both the content and widths of left & right header columns so
@@ -310,7 +310,7 @@ class ExamPaperWordExportService
     {
         $halfPts = (int) round(($baseSize + 0.5) * 2);
         // Master Row 1 inner text column is 10626 twips (~531.3pt); circle is 58pt wide.
-        $horizPos = $isRtl ? 'margin-left:4pt;' : 'margin-left:469pt;';
+        $horizPos = $isRtl ? 'margin-left:1pt;' : 'margin-left:472pt;';
 
         return '<w:r><w:pict>'
             . '<v:oval id="ScoreCircle" style="position:absolute;' . $horizPos . 'margin-top:-24pt;width:58pt;height:58pt;z-index:251659264;visibility:visible;mso-position-horizontal-relative:column;mso-position-vertical-relative:line" filled="f" strokecolor="#000000" strokeweight="1pt">'
