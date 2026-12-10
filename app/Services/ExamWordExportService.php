@@ -510,8 +510,10 @@ class ExamWordExportService
 
                     $subText = $this->normalizeInlineText((string) ($line['subject'] ?? ''));
                     $stgText = $this->normalizeInlineText((string) ($line['stage'] ?? ''));
+                    $givenText = $this->normalizeInlineText((string) ($line['booklet_count_display'] ?? ''));
                     [$subFont, $subLine] = $this->fitTextInBox($subText, $colWidths[1], $exactSubRowH, $maxSubFont, $padV, $padH, 5.5);
                     [$stgFont, $stgLine] = $this->fitTextInBox($stgText, $colWidths[2], $exactSubRowH, $maxSubFont, $padV, $padH, 5.5);
+                    [$cntFont, $cntLine] = $this->fitTextInBox($givenText !== '' ? $givenText : '—', $colWidths[4], $exactSubRowH, $maxSubFont, $padV, $padH, 6.0);
 
                     $cells = [
                         $this->cellXml(
@@ -534,7 +536,13 @@ class ExamWordExportService
                             $colWidths[3],
                             ['fill' => $rowFill, 'vMerge' => $vMerge, 'padV' => $padV, 'padH' => $padH]
                         ),
-                        $this->cellXml($this->emptyCellP(), $colWidths[4], $subCellOpts),
+                        $this->cellXml(
+                            $givenText !== ''
+                                ? $this->pXml($givenText, ['size' => $cntFont, 'line' => $cntLine, 'color' => '0F172A'])
+                                : $this->emptyCellP(),
+                            $colWidths[4],
+                            $subCellOpts
+                        ),
                         $this->cellXml($this->emptyCellP(), $colWidths[5], ['fill' => $rowFill, 'vMerge' => $vMerge, 'padV' => $padV]),
                         $this->cellXml($this->emptyCellP(), $colWidths[6], $subCellOpts),
                         $this->cellXml($this->emptyCellP(), $colWidths[7], ['fill' => $rowFill, 'vMerge' => $vMerge, 'padV' => $padV]),

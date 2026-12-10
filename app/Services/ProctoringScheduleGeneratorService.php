@@ -668,6 +668,7 @@ class ProctoringScheduleGeneratorService
             $slotGradeIds[$sId] = array_map('intval', $tg['grade_ids'] ?? []);
         }
         $allGradeIds = array_map(fn ($c) => (int) ($c['grade_id'] ?? 0), $columns);
+        $roomCtx = $this->loadRoomStudentCountContext();
 
         $pages = [];
 
@@ -681,6 +682,13 @@ class ProctoringScheduleGeneratorService
             $sectors = $table['sectors'] ?? [];
             $grid = $table['grid'] ?? [];
             $slotExcludedMap = $sectorExcludedGrades[$sId] ?? [];
+            $slotSectorInfo = $this->computeSlotSectorGradeCounts(
+                $gradeIds,
+                $sectors,
+                $slotExcludedMap,
+                $sectorNames,
+                $roomCtx
+            );
 
             // Count total grades per stage in this time slot (for accurate stage/dept labels)
             $slotStageTotals = [];
@@ -755,18 +763,12 @@ class ProctoringScheduleGeneratorService
                         }
                     }
 
-                    $excludedForSector = array_map(
-                        'intval',
-                        $slotExcludedMap[$secNum] ?? $slotExcludedMap[(string) $secNum] ?? []
-                    );
-                    if (!empty($excludedForSector)) {
-                        $sectorGradeIds = array_values(array_diff($gradeIds, $excludedForSector));
-                        $sectorSubjectLines = !empty($sectorGradeIds)
-                            ? $this->extractDaySubjectLines($examRow, $sectorGradeIds, $columnsByGrade, $slotStageTotals)
-                            : [['subject' => '—', 'stage' => '—']];
-                    } else {
-                        $sectorSubjectLines = $subjectLines;
-                    }
+                    $secInfo = $slotSectorInfo[$secNum] ?? null;
+                    $sectorGradeIds = $secInfo ? $secInfo['active_grade_ids'] : $gradeIds;
+                    $sectorGradeCounts = $secInfo ? $secInfo['grade_counts'] : [];
+                    $sectorSubjectLines = !empty($sectorGradeIds)
+                        ? $this->extractDaySubjectLines($examRow, $sectorGradeIds, $columnsByGrade, $slotStageTotals, $sectorGradeCounts)
+                        : [['subject' => '—', 'stage' => '—', 'booklet_count' => null, 'booklet_count_display' => '—']];
 
                     $sectorRows[] = [
                         'sector_number' => $secNum,
@@ -806,10 +808,15 @@ class ProctoringScheduleGeneratorService
      * Subject column stays clean (no long department names), while stage column shows short
      * stage+department tags (e.g. ١, ١سایبەر, ١ژیری, ١کارگێڕی).
      */
-    private function extractDaySubjectLines(?array $examRow, array $gradeIds, array $columnsByGrade, ?array $slotStageTotals = null): array
-    {
+    private function extractDaySubjectLines(
+        ?array $examRow,
+        array $gradeIds,
+        array $columnsByGrade,
+        ?array $slotStageTotals = null,
+        ?array $gradeCounts = null
+    ): array {
         if (!$examRow || empty($examRow['cells'])) {
-            return [['subject' => '—', 'stage' => '—']];
+            return [['subject' => '—', 'stage' => '—', 'booklet_count' => null, 'booklet_count_display' => '—']];
         }
 
         // Count how many grades in this slot belong to each stage
@@ -823,7 +830,7 @@ class ProctoringScheduleGeneratorService
         }
 
         // Group entries by stage number
-        $byStage = []; // stageRank => [['subject' => string, 'suffix' => string], ...]
+        $byStage = []; // stageRank => [['grade_id' => int, 'subject' => string, 'suffix' => string], ...]
 
         foreach ($gradeIds as $gId) {
             $cell = $examRow['cells'][(string) $gId] ?? null;
@@ -844,13 +851,15 @@ class ProctoringScheduleGeneratorService
 
             $joinedSubject = implode(' + ', $subNames);
             $byStage[$stageRank][] = [
+                'grade_id' => (int) $gId,
                 'subject' => $joinedSubject,
+                'subject_count' => count($subNames),
                 'suffix' => $shortSuffix,
             ];
         }
 
         if (empty($byStage)) {
-            return [['subject' => '—', 'stage' => '—']];
+            return [['subject' => '—', 'stage' => '—', 'booklet_count' => null, 'booklet_count_display' => '—']];
         }
 
         ksort($byStage);
@@ -867,11 +876,16 @@ class ProctoringScheduleGeneratorService
                 if (!isset($uniqueSubjects[$key])) {
                     $uniqueSubjects[$key] = [
                         'subject' => $item['subject'],
+                        'subject_count' => (int) ($item['subject_count'] ?? 1),
                         'suffixes' => [],
+                        'grade_ids' => [],
                         'count' => 0,
                     ];
                 }
                 $uniqueSubjects[$key]['count']++;
+                if (!in_array($item['grade_id'], $uniqueSubjects[$key]['grade_ids'], true)) {
+                    $uniqueSubjects[$key]['grade_ids'][] = $item['grade_id'];
+                }
                 if (!in_array($item['suffix'], $uniqueSubjects[$key]['suffixes'], true)) {
                     $uniqueSubjects[$key]['suffixes'][] = $item['suffix'];
                 }
@@ -888,9 +902,26 @@ class ProctoringScheduleGeneratorService
                     $stageDisplay = implode('، ', array_unique($tags));
                 }
 
+                $bookletCount = null;
+                $bookletCountDisplay = '';
+                if ($gradeCounts !== null) {
+                    $sum = 0;
+                    foreach ($u['grade_ids'] as $lineGId) {
+                        $sum += (int) ($gradeCounts[$lineGId] ?? 0);
+                    }
+                    $subCount = max(1, (int) ($u['subject_count'] ?? 1));
+                    $countStr = $this->toKurdishDigits((string) $sum);
+                    $bookletCount = $sum * $subCount;
+                    $bookletCountDisplay = $subCount > 1
+                        ? implode(' + ', array_fill(0, $subCount, $countStr))
+                        : $countStr;
+                }
+
                 $lines[] = [
                     'subject' => $u['subject'],
                     'stage' => $stageDisplay,
+                    'booklet_count' => $bookletCount,
+                    'booklet_count_display' => $bookletCountDisplay,
                 ];
             }
         }
@@ -1227,47 +1258,7 @@ class ProctoringScheduleGeneratorService
             $slotGradeIds[$sId] = array_map('intval', $tg['grade_ids'] ?? []);
         }
         $allGradeIds = array_map(fn ($c) => (int) ($c['grade_id'] ?? 0), $columns);
-
-        // Load real exam rooms and student_room_assignments counts per room/time/class
-        $examRooms = ExamRoom::withoutGlobalScope(DepartmentScope::class)->get();
-        $roomTimeGradeCounts = []; // [roomId][HH:MM][classId] => int
-        $roomGradeCounts = [];     // [roomId][classId] => int
-        $gradesWithRoomAssignments = []; // [classId] => true
-
-        $assignmentRows = DB::table('student_room_assignments as a')
-            ->join('students as s', 's.id', '=', 'a.student_id')
-            ->whereNull('s.deleted_at')
-            ->selectRaw('a.exam_room_id, a.exam_time, s.class_id, COUNT(DISTINCT a.student_id) as cnt')
-            ->groupBy('a.exam_room_id', 'a.exam_time', 's.class_id')
-            ->get();
-
-        foreach ($assignmentRows as $ar) {
-            $rId = (int) $ar->exam_room_id;
-            $cId = (int) $ar->class_id;
-            $tKey = substr(trim((string) $ar->exam_time), 0, 5); // HH:MM
-            $cnt = (int) $ar->cnt;
-            $roomTimeGradeCounts[$rId][$tKey][$cId] = ($roomTimeGradeCounts[$rId][$tKey][$cId] ?? 0) + $cnt;
-            $gradesWithRoomAssignments[$cId] = true;
-        }
-
-        $roomGradeRows = DB::table('student_room_assignments as a')
-            ->join('students as s', 's.id', '=', 'a.student_id')
-            ->whereNull('s.deleted_at')
-            ->selectRaw('a.exam_room_id, s.class_id, COUNT(DISTINCT a.student_id) as cnt')
-            ->groupBy('a.exam_room_id', 's.class_id')
-            ->get();
-
-        foreach ($roomGradeRows as $rg) {
-            $roomGradeCounts[(int) $rg->exam_room_id][(int) $rg->class_id] = (int) $rg->cnt;
-        }
-
-        // Fetch real active student counts per grade_id from database (fallback for unassigned grades)
-        $realStudentCounts = Student::withoutGlobalScope(DepartmentScope::class)
-            ->selectRaw('class_id, COUNT(*) as cnt')
-            ->groupBy('class_id')
-            ->pluck('cnt', 'class_id')
-            ->map(fn ($v) => (int) $v)
-            ->all();
+        $roomCtx = $this->loadRoomStudentCountContext();
 
         $pages = [];
 
@@ -1280,76 +1271,31 @@ class ProctoringScheduleGeneratorService
             $gradeIds = !empty($slotGradeIds[$sId]) ? $slotGradeIds[$sId] : $allGradeIds;
             $sectors = $table['sectors'] ?? [];
             $slotExcludedMap = $sectorExcludedGrades[$sId] ?? [];
-
-            // Precompute balanced auto-distribution fallback for grades without room assignments
-            $autoDist = []; // [secNum][gradeId] => int
-            foreach ($gradeIds as $gId) {
-                $activeSecNums = [];
-                foreach ($sectors as $sector) {
-                    $secNum = (int) ($sector['number'] ?? 0);
-                    $excludedForSector = array_map(
-                        'intval',
-                        $slotExcludedMap[$secNum] ?? $slotExcludedMap[(string) $secNum] ?? []
-                    );
-                    if (!in_array($gId, $excludedForSector, true)) {
-                        $activeSecNums[] = $secNum;
-                    }
-                }
-                $totalStudents = (int) ($realStudentCounts[$gId] ?? 0);
-                $activeCount = count($activeSecNums);
-                if ($activeCount > 0) {
-                    $base = intdiv($totalStudents, $activeCount);
-                    $rem = $totalStudents % $activeCount;
-                    foreach ($activeSecNums as $idx => $secNum) {
-                        $autoDist[$secNum][$gId] = $base + ($idx < $rem ? 1 : 0);
-                    }
-                }
-            }
+            $slotSectorInfo = $this->computeSlotSectorGradeCounts(
+                $gradeIds,
+                $sectors,
+                $slotExcludedMap,
+                $sectorNames,
+                $roomCtx
+            );
 
             $timeDisplay = trim((string) ($table['time'] ?? ''));
-            $timeCandidates = $this->slotTimeCandidates($timeDisplay);
 
             foreach ($sectors as $sector) {
                 $secNum = (int) ($sector['number'] ?? 0);
                 $secLabel = (string) ($sector['label'] ?? $this->toKurdishDigits((string) $secNum));
                 $customName = trim((string) ($sectorNames[$secNum] ?? $sectorNames[(string) $secNum] ?? ''));
                 $coverTitle = $this->formatSectorCoverTitle($secNum, $secLabel, $customName);
-                $matchedRoom = $this->matchSectorToExamRoom($secNum, $secLabel, $customName, $examRooms);
-
-                $excludedForSector = array_map(
-                    'intval',
-                    $slotExcludedMap[$secNum] ?? $slotExcludedMap[(string) $secNum] ?? []
-                );
+                $secInfo = $slotSectorInfo[$secNum] ?? null;
+                $matchedRoom = $secInfo['matched_room'] ?? null;
+                $activeGradeIds = $secInfo['active_grade_ids'] ?? [];
+                $gradeCounts = $secInfo['grade_counts'] ?? [];
 
                 $gradeLines = [];
                 $sectorTotal = 0;
 
-                foreach ($gradeIds as $gId) {
-                    if (in_array($gId, $excludedForSector, true)) {
-                        continue;
-                    }
-
-                    $usedRoomData = false;
-                    $count = 0;
-
-                    if ($matchedRoom !== null && !empty($gradesWithRoomAssignments[$gId])) {
-                        $usedRoomData = true;
-                        $rId = (int) $matchedRoom->id;
-                        $matchedByTime = 0;
-                        foreach ($timeCandidates as $tCand) {
-                            $matchedByTime += (int) ($roomTimeGradeCounts[$rId][$tCand][$gId] ?? 0);
-                        }
-                        $count = $matchedByTime > 0
-                            ? $matchedByTime
-                            : (int) ($roomGradeCounts[$rId][$gId] ?? 0);
-                    } else {
-                        $count = (int) ($autoDist[$secNum][$gId] ?? 0);
-                    }
-
-                    // If this grade has real room assignments and 0 students in this room, skip showing a 0 row
-                    if ($usedRoomData && $count === 0) {
-                        continue;
-                    }
+                foreach ($activeGradeIds as $gId) {
+                    $count = (int) ($gradeCounts[$gId] ?? 0);
 
                     $col = $columnsByGrade[$gId] ?? null;
                     $rank = $this->inferStageRank($col);
@@ -1391,6 +1337,133 @@ class ProctoringScheduleGeneratorService
         }
 
         return $pages;
+    }
+
+    /**
+     * Load room assignments and active student counts once for sector covers and booklet logs.
+     */
+    private function loadRoomStudentCountContext(): array
+    {
+        $examRooms = ExamRoom::withoutGlobalScope(DepartmentScope::class)->get();
+        $roomGradeCounts = [];           // [roomId][classId] => int
+        $gradesWithRoomAssignments = []; // [classId] => true
+
+        $roomGradeRows = DB::table('student_room_assignments as a')
+            ->join('students as s', 's.id', '=', 'a.student_id')
+            ->whereNull('s.deleted_at')
+            ->selectRaw('a.exam_room_id, s.class_id, COUNT(DISTINCT a.student_id) as cnt')
+            ->groupBy('a.exam_room_id', 's.class_id')
+            ->get();
+
+        foreach ($roomGradeRows as $rg) {
+            $rId = (int) $rg->exam_room_id;
+            $cId = (int) $rg->class_id;
+            $roomGradeCounts[$rId][$cId] = (int) $rg->cnt;
+            $gradesWithRoomAssignments[$cId] = true;
+        }
+
+        $realStudentCounts = Student::withoutGlobalScope(DepartmentScope::class)
+            ->selectRaw('class_id, COUNT(*) as cnt')
+            ->groupBy('class_id')
+            ->pluck('cnt', 'class_id')
+            ->map(fn ($v) => (int) $v)
+            ->all();
+
+        return [
+            'exam_rooms' => $examRooms,
+            'room_grade_counts' => $roomGradeCounts,
+            'grades_with_room_assignments' => $gradesWithRoomAssignments,
+            'real_student_counts' => $realStudentCounts,
+        ];
+    }
+
+    /**
+     * Compute per-sector matched ExamRoom, active grade IDs, and student counts for a time slot.
+     * Uses real student_room_assignments when available for a grade; falls back to balanced
+     * distribution across non-excluded sectors only for grades without room assignments.
+     */
+    private function computeSlotSectorGradeCounts(
+        array $gradeIds,
+        array $sectors,
+        array $slotExcludedMap,
+        array $sectorNames,
+        array $ctx
+    ): array {
+        $examRooms = $ctx['exam_rooms'];
+        $roomGradeCounts = $ctx['room_grade_counts'];
+        $gradesWithRoomAssignments = $ctx['grades_with_room_assignments'];
+        $realStudentCounts = $ctx['real_student_counts'];
+
+        // Precompute balanced fallback distribution for grades without room assignments
+        $autoDist = []; // [secNum][gradeId] => int
+        foreach ($gradeIds as $gId) {
+            $activeSecNums = [];
+            foreach ($sectors as $sector) {
+                $secNum = (int) ($sector['number'] ?? 0);
+                $excludedForSector = array_map(
+                    'intval',
+                    $slotExcludedMap[$secNum] ?? $slotExcludedMap[(string) $secNum] ?? []
+                );
+                if (!in_array($gId, $excludedForSector, true)) {
+                    $activeSecNums[] = $secNum;
+                }
+            }
+            $totalStudents = (int) ($realStudentCounts[$gId] ?? 0);
+            $activeCount = count($activeSecNums);
+            if ($activeCount > 0) {
+                $base = intdiv($totalStudents, $activeCount);
+                $rem = $totalStudents % $activeCount;
+                foreach ($activeSecNums as $idx => $secNum) {
+                    $autoDist[$secNum][$gId] = $base + ($idx < $rem ? 1 : 0);
+                }
+            }
+        }
+
+        $result = [];
+        foreach ($sectors as $sector) {
+            $secNum = (int) ($sector['number'] ?? 0);
+            $secLabel = (string) ($sector['label'] ?? $this->toKurdishDigits((string) $secNum));
+            $customName = trim((string) ($sectorNames[$secNum] ?? $sectorNames[(string) $secNum] ?? ''));
+            $matchedRoom = $this->matchSectorToExamRoom($secNum, $secLabel, $customName, $examRooms);
+
+            $excludedForSector = array_map(
+                'intval',
+                $slotExcludedMap[$secNum] ?? $slotExcludedMap[(string) $secNum] ?? []
+            );
+
+            $activeGradeIds = [];
+            $gradeCounts = [];
+
+            foreach ($gradeIds as $gId) {
+                if (in_array($gId, $excludedForSector, true)) {
+                    continue;
+                }
+
+                $usedRoomData = false;
+                if ($matchedRoom !== null && !empty($gradesWithRoomAssignments[$gId])) {
+                    $usedRoomData = true;
+                    $count = (int) ($roomGradeCounts[(int) $matchedRoom->id][$gId] ?? 0);
+                } else {
+                    $count = (int) ($autoDist[$secNum][$gId] ?? 0);
+                }
+
+                // Skip grades that have real room assignments but 0 students assigned to this room
+                if ($usedRoomData && $count === 0) {
+                    continue;
+                }
+
+                $activeGradeIds[] = $gId;
+                $gradeCounts[$gId] = $count;
+            }
+
+            $result[$secNum] = [
+                'matched_room' => $matchedRoom,
+                'active_grade_ids' => $activeGradeIds,
+                'grade_counts' => $gradeCounts,
+            ];
+        }
+
+        return $result;
     }
 
     private function normalizeDigitsAndText(string $value): string

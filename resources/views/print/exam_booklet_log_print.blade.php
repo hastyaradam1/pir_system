@@ -255,6 +255,8 @@
 
         td.col-count {
             padding: 2px 2px;
+            font-weight: bold;
+            color: #0f172a;
         }
 
         td.col-proctor {
@@ -312,10 +314,16 @@
             }
             .log-page {
                 margin-bottom: 0 !important;
-                padding-bottom: 0 !important;
-                border-bottom: none !important;
                 page-break-inside: avoid;
                 break-inside: avoid;
+            }
+            .log-page:not(.log-cover-page) {
+                padding-bottom: 0 !important;
+                border-bottom: none !important;
+            }
+            .log-cover-page {
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
             }
             .log-page-break {
                 page-break-before: always !important;
@@ -418,7 +426,7 @@
             @if($isWord && !$loop->first)
                 <p style="margin: 0; padding: 0; font-size: 1pt; line-height: 1pt;"><br clear="all" style="mso-special-character: line-break; page-break-before: always;" /></p>
             @endif
-            <div class="log-page @if(!$isWord && !$loop->first) log-page-break @endif" style="display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; min-height: 274mm; padding: 6mm 10mm; background-color: #ffffff; border: 2pt solid #1e3a5f; border-radius: 4px; outline: 1pt solid #94a3b8; outline-offset: -4mm;">
+            <div class="log-page log-cover-page @if(!$isWord && !$loop->first) log-page-break @endif" style="display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; min-height: 274mm; padding: 6mm 10mm; background-color: #ffffff; border: 2pt solid #1e3a5f; border-radius: 4px; outline: 1pt solid #94a3b8; outline-offset: -4mm;">
                 <img src="{{ asset('images/logo/images.png') }}" alt="Logo" style="width: 310px; height: 310px; object-fit: contain; margin: 0 auto 14px auto;" />
                 <div style="width: 84%; margin: 0 auto 4px auto; background-color: #d6e2f0; color: #1e3a5f; font-size: 16.5pt; padding: 6px 12px; border: 0.75pt solid #cbd5e1;">{{ $schedule->institute_name }}</div>
                 <div style="width: 84%; margin: 0 auto 4px auto; background-color: #dff0d8; color: #3a6b2a; font-size: 16.5pt; padding: 6px 12px; border: 0.75pt solid #cbd5e1;">تاقیکردنەوەی تیۆری نیوەی وەرزی یەکەم</div>
@@ -496,7 +504,7 @@
                         @if($lIdx === 0)
                         <td class="col-proctor" rowspan="{{ $rowSubCount }}">{{ $sRow['proctor_name'] ?: '—' }}</td>
                         @endif
-                        <td class="col-count sub-cell" style="height: {{ $rowSubHeightMm }}mm;">&nbsp;</td>
+                        <td class="col-count sub-cell" style="font-size: {{ $rowSubFontPt }}pt; height: {{ $rowSubHeightMm }}mm;">{{ ($line['booklet_count_display'] ?? '') !== '' ? $line['booklet_count_display'] : '—' }}</td>
                         @if($lIdx === 0)
                         <td rowspan="{{ $rowSubCount }}">&nbsp;</td>
                         @endif
