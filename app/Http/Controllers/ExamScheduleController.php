@@ -22,6 +22,7 @@ class ExamScheduleController extends Controller
     {
         $grades = $this->generator->getGradesWithSubjects();
         $teachers = $this->proctoringGenerator->getActiveTeachers();
+        $roomSummary = $this->proctoringGenerator->getRoomAllocationSummary();
         $schedules = ExamSchedule::with('creator:id,name')
             ->latest()
             ->get();
@@ -30,6 +31,7 @@ class ExamScheduleController extends Controller
             'grades' => $grades,
             'teachers' => $teachers,
             'schedules' => $schedules,
+            'roomSummary' => $roomSummary,
             'defaults' => [
                 'institute_name' => 'پەیمانگەی ڕانیەی ناحکومی',
                 'title' => 'خشتەی تاقیکردنەوی تیۆری نیوەی وەرزی یەکەم ساڵی خوێندنی (٢٠٢٦ - ٢٠٢٧)',

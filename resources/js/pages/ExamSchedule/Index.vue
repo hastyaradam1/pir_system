@@ -10,6 +10,17 @@ const props = defineProps({
   grades: { type: Array, default: () => [] },
   teachers: { type: Array, default: () => [] },
   schedules: { type: Array, default: () => [] },
+  roomSummary: {
+    type: Object,
+    default: () => ({
+      rooms: [],
+      sectors_count: 10,
+      sector_names: {},
+      sector_grade_counts: {},
+      grades_with_assignments: [],
+      time_slots: [],
+    }),
+  },
   defaults: { type: Object, default: () => ({}) },
 })
 
@@ -110,7 +121,43 @@ const TIME_COLOR_PRESETS = [
   { name: 'بێ ڕەنگ', bg_color: '', header_bg: '', header_text: '' },
 ]
 
+const buildRoomTimeGroups = (shift) => {
+  const gradesInShift = props.grades.filter(
+    (g) => (g.shift || 'evening') === shift && g.subjects && g.subjects.length > 0
+  )
+  const validGradeIdSet = new Set(gradesInShift.map((g) => Number(g.id)))
+  const roomSlots = (props.roomSummary?.time_slots || []).filter(
+    (slot) => (slot.shift || 'evening') === shift
+  )
+  if (!roomSlots.length) return []
+
+  const groups = []
+  roomSlots.forEach((slot, idx) => {
+    const matchedGradeIds = (slot.grade_ids || [])
+      .map(Number)
+      .filter((id) => validGradeIdSet.has(id))
+    if (!matchedGradeIds.length) return
+    const preset = TIME_COLOR_PRESETS[groups.length % (TIME_COLOR_PRESETS.length - 1)]
+    groups.push({
+      id: `tg-${idx + 1}`,
+      time: slot.display_time || (shift === 'morning' ? '٩:٠٠' : '٣:٠٠'),
+      raw_time: slot.raw_time || '',
+      room_count: slot.room_count || 0,
+      student_count: slot.student_count || 0,
+      from_rooms: true,
+      ...preset,
+      grade_ids: matchedGradeIds,
+    })
+  })
+  return groups
+}
+
 const buildDefaultTimeGroups = (shift) => {
+  const fromRooms = buildRoomTimeGroups(shift)
+  if (fromRooms.length > 0) {
+    return fromRooms
+  }
+
   const gradesInShift = props.grades.filter(
     (g) => (g.shift || 'evening') === shift && g.subjects && g.subjects.length > 0
   )
@@ -171,7 +218,7 @@ const isGeneratingProctoring = ref(false)
 const showProctoringConfig = ref(true)
 const showFairnessReport = ref(false)
 const activeProctoringSlotIdx = ref(0)
-const proctoringSectorsCount = ref(10)
+const proctoringSectorsCount = ref(props.roomSummary?.sectors_count || 10)
 const proctoringProctorsPerSector = ref(1)
 const proctoringAddHonorific = ref(true)
 const proctoringAvoidCommittee = ref(true)
@@ -181,8 +228,9 @@ const committeeTeacherIds = ref([])
 const excludedTeacherIds = ref([])
 const teacherSearchQuery = ref('')
 const proctoringNotes = ref([...(props.defaults.proctoring_notes || [])])
-const proctoringSectorNames = ref({})
+const proctoringSectorNames = ref({ ...(props.roomSummary?.sector_names || {}) })
 const proctoringSectorExcludedGrades = ref({}) // { [slotId]: { [sectorNum]: number[] } }
+const proctoringSectorIncludedGrades = ref({}) // { [slotId]: { [sectorNum]: number[] } } — manual force-ON overrides when room count is 0
 const showSectorNamesEditor = ref(false)
 const showSectorGradesEditor = ref(false)
 const activeSectorGradesSlotId = ref('')
@@ -922,6 +970,31 @@ const describeSubjectRule = (rule) => {
 }
 
 // Time Groups helpers
+const hasRoomTimeSlotsForActiveShift = computed(() => {
+  return buildRoomTimeGroups(activeShift.value).length > 0
+})
+
+const syncTimeGroupsFromRooms = () => {
+  const fromRooms = buildRoomTimeGroups(activeShift.value)
+  if (!fromRooms.length) {
+    toast.warning('هیچ کات و دابەشکردنێکی هۆڵ (Rooms) بۆ ئەم دەوامە تۆمار نەکراوە')
+    return
+  }
+  timeGroups.value = fromRooms
+  toast.success(`کات و قۆناغەکان لە هۆڵەکانەوە (Rooms) نوێکرانەوە (${toKurdishDigits(fromRooms.length)} کات)`)
+}
+
+const syncSectorsFromRooms = () => {
+  const rooms = props.roomSummary?.rooms || []
+  if (!rooms.length) {
+    toast.warning('هیچ هۆڵێکی چالاک لە بەشی Rooms نەدۆزرایەوە')
+    return
+  }
+  proctoringSectorsCount.value = props.roomSummary.sectors_count || rooms.length
+  proctoringSectorNames.value = { ...(props.roomSummary.sector_names || {}) }
+  toast.success(`ناو و ژمارەی کەرتەکان لە هۆڵەکانەوە (${toKurdishDigits(rooms.length)} هۆڵ) هاوتاکران`)
+}
+
 const addTimeGroup = () => {
   const preset = TIME_COLOR_PRESETS[timeGroups.value.length % (TIME_COLOR_PRESETS.length - 1)]
   timeGroups.value.push({
@@ -2034,16 +2107,20 @@ const loadSchedule = (sched) => {
     committeeTeacherIds.value = (pCfg.committee_teacher_ids || []).filter((id) => validTeacherIds.has(id))
     excludedTeacherIds.value = (pCfg.excluded_teacher_ids || []).filter((id) => validTeacherIds.has(id))
     proctoringNotes.value = pCfg.notes || proctoringData.value.notes || [...(props.defaults.proctoring_notes || [])]
-    proctoringSectorNames.value = normalizeSectorNames(proctoringData.value.sector_names)
+    const savedNames = normalizeSectorNames(proctoringData.value.sector_names)
+    proctoringSectorNames.value =
+      Object.keys(savedNames).length > 0 ? savedNames : { ...(props.roomSummary?.sector_names || {}) }
     proctoringSectorExcludedGrades.value = normalizeSectorExcludedGrades(proctoringData.value.sector_excluded_grades)
+    proctoringSectorIncludedGrades.value = normalizeSectorExcludedGrades(proctoringData.value.sector_included_grades)
     proctoringStats.value = proctoringData.value.teacher_summary
       ? { teacher_summary: proctoringData.value.teacher_summary }
       : null
     showProctoringConfig.value = false
   } else {
     proctoringData.value = null
-    proctoringSectorNames.value = {}
+    proctoringSectorNames.value = { ...(props.roomSummary?.sector_names || {}) }
     proctoringSectorExcludedGrades.value = {}
+    proctoringSectorIncludedGrades.value = {}
     proctoringStats.value = null
     showProctoringConfig.value = true
   }
@@ -2073,6 +2150,10 @@ const startNewSchedule = () => {
     .map((g) => g.id)
   activeGradeInspectId.value = shiftGrades.value[0]?.id ?? null
   timeGroups.value = buildDefaultTimeGroups(activeShift.value)
+  proctoringSectorsCount.value = props.roomSummary?.sectors_count || 10
+  proctoringSectorNames.value = { ...(props.roomSummary?.sector_names || {}) }
+  proctoringSectorExcludedGrades.value = {}
+  proctoringSectorIncludedGrades.value = {}
   timeNotes.value = []
   scheduleData.value = null
   proctoringData.value = null
@@ -2217,6 +2298,7 @@ const generateProctoring = async (shuffle = false) => {
       ...data.proctoring_data,
       sector_names: normalizeSectorNames(proctoringSectorNames.value),
       sector_excluded_grades: normalizeSectorExcludedGrades(proctoringSectorExcludedGrades.value),
+      sector_included_grades: normalizeSectorExcludedGrades(proctoringSectorIncludedGrades.value),
     }
     proctoringWarnings.value = data.warnings || []
     proctoringStats.value = data.stats || null
@@ -2381,6 +2463,7 @@ const syncProctoringOverrides = () => {
   if (!proctoringData.value) return
   proctoringData.value.sector_names = normalizeSectorNames(proctoringSectorNames.value)
   proctoringData.value.sector_excluded_grades = normalizeSectorExcludedGrades(proctoringSectorExcludedGrades.value)
+  proctoringData.value.sector_included_grades = normalizeSectorExcludedGrades(proctoringSectorIncludedGrades.value)
   if (scheduleData.value) {
     scheduleData.value.proctoring = proctoringData.value
   }
@@ -2396,6 +2479,14 @@ watch(
 
 watch(
   proctoringSectorExcludedGrades,
+  () => {
+    syncProctoringOverrides()
+  },
+  { deep: true }
+)
+
+watch(
+  proctoringSectorIncludedGrades,
   () => {
     syncProctoringOverrides()
   },
@@ -2426,9 +2517,11 @@ const formatShortGradeTag = (col) => {
     suffix = 'نێتۆرک'
   } else if (raw.includes('وێب') || raw.includes('ویب') || /\bweb\b/.test(raw)) {
     suffix = 'وێب'
+  } else if (raw.includes('کۆمپیوتەر') || raw.includes('کۆمپیوته‌ر') || raw.includes('کۆمپیتەر') || raw.includes('computer')) {
+    suffix = 'کۆمپیوتەر'
   }
 
-  return stageNum ? `${stageNum}${suffix}` : (col.stage_title || col.class_name || '—')
+  return stageNum ? (suffix ? `${stageNum} ${suffix}` : stageNum) : (col.stage_title || col.class_name || '—')
 }
 
 const getBookletSlotGrades = (slotId) => {
@@ -2456,42 +2549,90 @@ const activeSectorGradesTable = computed(() => {
   return tables.find((t) => String(t.slot_id) === String(activeSectorGradesSlotId.value)) || tables[0]
 })
 
+const roomAssignedGradeIdSet = computed(() => {
+  return new Set((props.roomSummary?.grades_with_assignments || []).map(Number))
+})
+
+const getRoomStudentCountForSectorGrade = (sectorNum, gradeId) => {
+  const gId = Number(gradeId)
+  if (!roomAssignedGradeIdSet.value.has(gId)) return null
+  const secCounts = props.roomSummary?.sector_grade_counts?.[String(sectorNum)]
+  if (!secCounts) return null
+  return Number(secCounts[String(gId)] ?? 0)
+}
+
+const isGradeRoomEmptyInSector = (sectorNum, gradeId) => {
+  const cnt = getRoomStudentCountForSectorGrade(sectorNum, gradeId)
+  return cnt !== null && cnt === 0
+}
+
 const isGradeExcludedFromSector = (slotId, sectorNum, gradeId) => {
-  const list = proctoringSectorExcludedGrades.value?.[String(slotId)]?.[String(sectorNum)]
-  if (!Array.isArray(list)) return false
-  return list.some((id) => Number(id) === Number(gradeId))
+  const sKey = String(slotId)
+  const secKey = String(sectorNum)
+  const gId = Number(gradeId)
+
+  const excludedList = proctoringSectorExcludedGrades.value?.[sKey]?.[secKey]
+  if (Array.isArray(excludedList) && excludedList.some((id) => Number(id) === gId)) {
+    return true
+  }
+
+  const includedList = proctoringSectorIncludedGrades.value?.[sKey]?.[secKey]
+  if (Array.isArray(includedList) && includedList.some((id) => Number(id) === gId)) {
+    return false
+  }
+
+  return isGradeRoomEmptyInSector(sectorNum, gId)
+}
+
+const addIdToSectorMap = (mapRef, sKey, secKey, gId) => {
+  if (!mapRef.value || Array.isArray(mapRef.value)) {
+    mapRef.value = normalizeSectorExcludedGrades(mapRef.value)
+  }
+  if (!mapRef.value[sKey] || Array.isArray(mapRef.value[sKey])) {
+    mapRef.value[sKey] = {}
+  }
+  if (!Array.isArray(mapRef.value[sKey][secKey])) {
+    mapRef.value[sKey][secKey] = []
+  }
+  if (!mapRef.value[sKey][secKey].some((id) => Number(id) === gId)) {
+    mapRef.value[sKey][secKey].push(gId)
+  }
+}
+
+const removeIdFromSectorMap = (mapRef, sKey, secKey, gId) => {
+  const list = mapRef.value?.[sKey]?.[secKey]
+  if (!Array.isArray(list)) return
+  const idx = list.findIndex((id) => Number(id) === gId)
+  if (idx > -1) {
+    list.splice(idx, 1)
+    if (list.length === 0) {
+      delete mapRef.value[sKey][secKey]
+    }
+    if (Object.keys(mapRef.value[sKey] || {}).length === 0) {
+      delete mapRef.value[sKey]
+    }
+  }
 }
 
 const toggleGradeInSector = (slotId, sectorNum, gradeId) => {
   const sKey = String(slotId)
   const secKey = String(sectorNum)
   const gId = Number(gradeId)
+  const currentlyExcluded = isGradeExcludedFromSector(slotId, sectorNum, gId)
+  const roomEmpty = isGradeRoomEmptyInSector(sectorNum, gId)
 
-  if (!proctoringSectorExcludedGrades.value || Array.isArray(proctoringSectorExcludedGrades.value)) {
-    proctoringSectorExcludedGrades.value = normalizeSectorExcludedGrades(proctoringSectorExcludedGrades.value)
-  }
-  if (
-    !proctoringSectorExcludedGrades.value[sKey] ||
-    Array.isArray(proctoringSectorExcludedGrades.value[sKey])
-  ) {
-    proctoringSectorExcludedGrades.value[sKey] = {}
-  }
-  if (!Array.isArray(proctoringSectorExcludedGrades.value[sKey][secKey])) {
-    proctoringSectorExcludedGrades.value[sKey][secKey] = []
-  }
-
-  const list = proctoringSectorExcludedGrades.value[sKey][secKey]
-  const idx = list.findIndex((id) => Number(id) === gId)
-  if (idx > -1) {
-    list.splice(idx, 1)
-    if (list.length === 0) {
-      delete proctoringSectorExcludedGrades.value[sKey][secKey]
-    }
-    if (Object.keys(proctoringSectorExcludedGrades.value[sKey]).length === 0) {
-      delete proctoringSectorExcludedGrades.value[sKey]
+  if (currentlyExcluded) {
+    // Turn ON
+    removeIdFromSectorMap(proctoringSectorExcludedGrades, sKey, secKey, gId)
+    if (roomEmpty) {
+      addIdToSectorMap(proctoringSectorIncludedGrades, sKey, secKey, gId)
     }
   } else {
-    list.push(gId)
+    // Turn OFF
+    removeIdFromSectorMap(proctoringSectorIncludedGrades, sKey, secKey, gId)
+    if (!roomEmpty) {
+      addIdToSectorMap(proctoringSectorExcludedGrades, sKey, secKey, gId)
+    }
   }
 }
 
@@ -2502,6 +2643,12 @@ const resetSlotSectorGrades = (slotId) => {
       delete proctoringSectorExcludedGrades.value[sKey]
     }
   }
+  if (proctoringSectorIncludedGrades.value && !Array.isArray(proctoringSectorIncludedGrades.value)) {
+    if (proctoringSectorIncludedGrades.value[sKey]) {
+      delete proctoringSectorIncludedGrades.value[sKey]
+    }
+  }
+  toast.success('کەرتەکانی ئەم کاتە بەپێی هۆڵەکان (Rooms) هاوتاکرانەوە')
 }
 
 const totalSectorGradeExclusionsCount = computed(() => {
@@ -3296,13 +3443,23 @@ const downloadEnvelopeCoversWord = async () => {
                 ئەو قۆناغانەی لە هەمان کاتدا تاقیکردنەوەیان هەیە بخەرە ناو یەک گرووپەوە؛ هەموویان هەمان ڕەنگی باگراوندیان پێ دەدرێت لە خشتەکەدا و لە پرێنت و وۆردیشدا، و تێبینی کاتەکەیان خۆکارانە لە خوارەوەی خشتەکە دەنووسرێت.
               </p>
             </div>
-            <button
-              type="button"
-              @click="addTimeGroup"
-              class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-xs transition hover:bg-blue-700"
-            >
-              + زیادکردنی گرووپی کات
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-if="hasRoomTimeSlotsForActiveShift"
+                type="button"
+                @click="syncTimeGroupsFromRooms"
+                class="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-sm font-bold text-emerald-800 shadow-xs transition hover:bg-emerald-100"
+              >
+                🔄 هاوتاکردن لە هۆڵەکانەوە (Rooms)
+              </button>
+              <button
+                type="button"
+                @click="addTimeGroup"
+                class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-xs transition hover:bg-blue-700"
+              >
+                + زیادکردنی گرووپی کات
+              </button>
+            </div>
           </div>
 
           <div class="space-y-4">
@@ -4314,7 +4471,18 @@ const downloadEnvelopeCoversWord = async () => {
           <!-- Basic Settings Row -->
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             <div class="rounded-xl border border-slate-200 bg-white p-3.5">
-              <label class="mb-1.5 block text-sm font-bold text-slate-700">ژمارەی کەرتەکان (هۆڵەکان)</label>
+              <div class="mb-1.5 flex items-center justify-between gap-2">
+                <label class="block text-sm font-bold text-slate-700">ژمارەی کەرتەکان (هۆڵەکان)</label>
+                <button
+                  v-if="props.roomSummary?.rooms?.length"
+                  type="button"
+                  @click="syncSectorsFromRooms"
+                  title="هاوتاکردنی ژمارە و ناوی کەرتەکان لە بەشی هۆڵەکانەوە (Rooms)"
+                  class="rounded-md bg-teal-50 px-2 py-0.5 text-xs font-bold text-teal-700 transition hover:bg-teal-100"
+                >
+                  🔄 لە Rooms
+                </button>
+              </div>
               <input
                 v-model.number="proctoringSectorsCount"
                 type="number"
@@ -4775,10 +4943,10 @@ const downloadEnvelopeCoversWord = async () => {
               <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h4 class="text-base font-extrabold text-slate-900">
-                    🎯 دیاریکردنی قۆناغ و بەشەکان بۆ هەر کەرتێک (هەموویان بە شێوەی خۆکار چالاکن ✓)
+                    🎯 دیاریکردنی قۆناغ و بەشەکان بۆ هەر کەرتێک (ڕێکخراوە بەپێی هۆڵەکان / Rooms)
                   </h4>
                   <p class="mt-0.5 text-sm text-slate-600">
-                    ئەگەر لە کەرتێکدا قۆناغێک یان بەشێک بوونی نەبێت، تەنها یەک کلیک لەسەر ناوەکەی بکە بۆ لابردنی لە تۆماری ئەو کەرتەدا.
+                    قۆناغەکانی هەر کەرتێک خۆکارانە لە دابەشکردنی هۆڵەکانەوە (Rooms) دێن، و هەر کاتێک بتەوێت دەتوانیت بە یەک کلیک قۆناغێک زیاد بکەیت یان بیبڕیت.
                   </p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -4793,9 +4961,9 @@ const downloadEnvelopeCoversWord = async () => {
                   <button
                     type="button"
                     @click="resetSlotSectorGrades(activeSectorGradesTable.slot_id)"
-                    class="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-bold text-slate-700 transition hover:bg-slate-100"
+                    class="rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-sm font-bold text-teal-800 transition hover:bg-teal-100"
                   >
-                    ↺ گەڕاندنەوەی هەموویان بۆ ئەم کاتە
+                    🔄 هاوتاکردن لەگەڵ هۆڵەکان (Rooms)
                   </button>
                 </div>
               </div>
@@ -4826,14 +4994,22 @@ const downloadEnvelopeCoversWord = async () => {
                   class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5"
                 >
                   <span class="min-w-[85px] text-base font-extrabold text-indigo-900">
-                    {{ proctoringSectorNames[sector.number]?.trim() || `کەرتی ${sector.label}` }}
+                    {{
+                      proctoringSectorNames[sector.number]?.trim() ||
+                      props.roomSummary?.sector_names?.[String(sector.number)] ||
+                      `کەرتی ${sector.label}`
+                    }}
                   </span>
                   <div class="flex flex-wrap items-center gap-1.5">
                     <button
                       v-for="g in getBookletSlotGrades(activeSectorGradesTable.slot_id)"
                       :key="'sgb-' + sector.number + '-' + g.grade_id"
                       type="button"
-                      :title="g.full_label"
+                      :title="
+                        getRoomStudentCountForSectorGrade(sector.number, g.grade_id) !== null
+                          ? `${g.full_label} — لە هۆڵەکاندا: ${toKurdishDigits(getRoomStudentCountForSectorGrade(sector.number, g.grade_id))} خوێندکار`
+                          : g.full_label
+                      "
                       @click="toggleGradeInSector(activeSectorGradesTable.slot_id, sector.number, g.grade_id)"
                       :class="[
                         'rounded-lg border px-2.5 py-1 text-sm font-bold transition',
@@ -4844,6 +5020,12 @@ const downloadEnvelopeCoversWord = async () => {
                     >
                       <span>{{ isGradeExcludedFromSector(activeSectorGradesTable.slot_id, sector.number, g.grade_id) ? '✕' : '✓' }}</span>
                       <span class="mr-1">{{ g.short_label }}</span>
+                      <span
+                        v-if="(getRoomStudentCountForSectorGrade(sector.number, g.grade_id) || 0) > 0"
+                        class="mr-1 rounded bg-emerald-200/70 px-1 text-xs font-extrabold text-emerald-950"
+                      >
+                        {{ toKurdishDigits(getRoomStudentCountForSectorGrade(sector.number, g.grade_id)) }}
+                      </span>
                     </button>
                   </div>
                 </div>
