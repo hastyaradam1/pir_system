@@ -2,10 +2,12 @@
 
 namespace App\Services;
 
+use App\Models\ExamRoom;
 use App\Models\Scopes\DepartmentScope;
 use App\Models\Student;
 use App\Models\Teacher;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class ProctoringScheduleGeneratorService
 {
@@ -1197,8 +1199,9 @@ class ProctoringScheduleGeneratorService
 
     /**
      * Build printable cover pages for "بەرگی کەرتەکان"
-     * One A4 cover page per sector per time slot with real DB student counts
-     * (auto-distributed across non-excluded sectors, with optional manual overrides).
+     * One A4 cover page per sector per time slot with real room-assignment student counts
+     * from exam_rooms + student_room_assignments (falling back to balanced DB distribution
+     * only for grades that have not yet been assigned to rooms).
      */
     public function buildSectorCovers(array $scheduleData, ?string $slotIdFilter = null): array
     {
@@ -1225,7 +1228,40 @@ class ProctoringScheduleGeneratorService
         }
         $allGradeIds = array_map(fn ($c) => (int) ($c['grade_id'] ?? 0), $columns);
 
-        // Fetch real active student counts per grade_id from database
+        // Load real exam rooms and student_room_assignments counts per room/time/class
+        $examRooms = ExamRoom::withoutGlobalScope(DepartmentScope::class)->get();
+        $roomTimeGradeCounts = []; // [roomId][HH:MM][classId] => int
+        $roomGradeCounts = [];     // [roomId][classId] => int
+        $gradesWithRoomAssignments = []; // [classId] => true
+
+        $assignmentRows = DB::table('student_room_assignments as a')
+            ->join('students as s', 's.id', '=', 'a.student_id')
+            ->whereNull('s.deleted_at')
+            ->selectRaw('a.exam_room_id, a.exam_time, s.class_id, COUNT(DISTINCT a.student_id) as cnt')
+            ->groupBy('a.exam_room_id', 'a.exam_time', 's.class_id')
+            ->get();
+
+        foreach ($assignmentRows as $ar) {
+            $rId = (int) $ar->exam_room_id;
+            $cId = (int) $ar->class_id;
+            $tKey = substr(trim((string) $ar->exam_time), 0, 5); // HH:MM
+            $cnt = (int) $ar->cnt;
+            $roomTimeGradeCounts[$rId][$tKey][$cId] = ($roomTimeGradeCounts[$rId][$tKey][$cId] ?? 0) + $cnt;
+            $gradesWithRoomAssignments[$cId] = true;
+        }
+
+        $roomGradeRows = DB::table('student_room_assignments as a')
+            ->join('students as s', 's.id', '=', 'a.student_id')
+            ->whereNull('s.deleted_at')
+            ->selectRaw('a.exam_room_id, s.class_id, COUNT(DISTINCT a.student_id) as cnt')
+            ->groupBy('a.exam_room_id', 's.class_id')
+            ->get();
+
+        foreach ($roomGradeRows as $rg) {
+            $roomGradeCounts[(int) $rg->exam_room_id][(int) $rg->class_id] = (int) $rg->cnt;
+        }
+
+        // Fetch real active student counts per grade_id from database (fallback for unassigned grades)
         $realStudentCounts = Student::withoutGlobalScope(DepartmentScope::class)
             ->selectRaw('class_id, COUNT(*) as cnt')
             ->groupBy('class_id')
@@ -1245,14 +1281,7 @@ class ProctoringScheduleGeneratorService
             $sectors = $table['sectors'] ?? [];
             $slotExcludedMap = $sectorExcludedGrades[$sId] ?? [];
 
-            // Count how many grades in this slot share each stage rank
-            $slotStageTotals = [];
-            foreach ($gradeIds as $gId) {
-                $rank = $this->inferStageRank($columnsByGrade[$gId] ?? null);
-                $slotStageTotals[$rank] = ($slotStageTotals[$rank] ?? 0) + 1;
-            }
-
-            // Precompute balanced auto-distribution of real DB students per grade across active sectors
+            // Precompute balanced auto-distribution fallback for grades without room assignments
             $autoDist = []; // [secNum][gradeId] => int
             foreach ($gradeIds as $gId) {
                 $activeSecNums = [];
@@ -1278,12 +1307,14 @@ class ProctoringScheduleGeneratorService
             }
 
             $timeDisplay = trim((string) ($table['time'] ?? ''));
+            $timeCandidates = $this->slotTimeCandidates($timeDisplay);
 
             foreach ($sectors as $sector) {
                 $secNum = (int) ($sector['number'] ?? 0);
                 $secLabel = (string) ($sector['label'] ?? $this->toKurdishDigits((string) $secNum));
                 $customName = trim((string) ($sectorNames[$secNum] ?? $sectorNames[(string) $secNum] ?? ''));
                 $coverTitle = $this->formatSectorCoverTitle($secNum, $secLabel, $customName);
+                $matchedRoom = $this->matchSectorToExamRoom($secNum, $secLabel, $customName, $examRooms);
 
                 $excludedForSector = array_map(
                     'intval',
@@ -1298,6 +1329,28 @@ class ProctoringScheduleGeneratorService
                         continue;
                     }
 
+                    $usedRoomData = false;
+                    $count = 0;
+
+                    if ($matchedRoom !== null && !empty($gradesWithRoomAssignments[$gId])) {
+                        $usedRoomData = true;
+                        $rId = (int) $matchedRoom->id;
+                        $matchedByTime = 0;
+                        foreach ($timeCandidates as $tCand) {
+                            $matchedByTime += (int) ($roomTimeGradeCounts[$rId][$tCand][$gId] ?? 0);
+                        }
+                        $count = $matchedByTime > 0
+                            ? $matchedByTime
+                            : (int) ($roomGradeCounts[$rId][$gId] ?? 0);
+                    } else {
+                        $count = (int) ($autoDist[$secNum][$gId] ?? 0);
+                    }
+
+                    // If this grade has real room assignments and 0 students in this room, skip showing a 0 row
+                    if ($usedRoomData && $count === 0) {
+                        continue;
+                    }
+
                     $col = $columnsByGrade[$gId] ?? null;
                     $rank = $this->inferStageRank($col);
                     $stageWord = $rank > 0 ? $this->stageRankToKurdishWord($rank) : $this->cleanStageTitle($col ?? []);
@@ -1309,8 +1362,6 @@ class ProctoringScheduleGeneratorService
                             $stageLabel .= ' - ' . $deptShort;
                         }
                     }
-
-                    $count = (int) ($autoDist[$secNum][$gId] ?? 0);
 
                     $sectorTotal += $count;
 
@@ -1330,6 +1381,8 @@ class ProctoringScheduleGeneratorService
                     'header_text' => $table['header_text'] ?? '',
                     'sector_number' => $secNum,
                     'sector_title' => $coverTitle,
+                    'room_id' => $matchedRoom?->id,
+                    'room_name' => $matchedRoom?->name,
                     'grades' => $gradeLines,
                     'total' => $sectorTotal,
                     'total_display' => $this->toKurdishDigits((string) $sectorTotal),
@@ -1338,6 +1391,89 @@ class ProctoringScheduleGeneratorService
         }
 
         return $pages;
+    }
+
+    private function normalizeDigitsAndText(string $value): string
+    {
+        $converted = strtr($value, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+        ]);
+        $converted = (string) preg_replace('/\s+/u', ' ', trim($converted));
+        return mb_strtolower($converted, 'UTF-8');
+    }
+
+    private function slotTimeCandidates(string $timeDisplay): array
+    {
+        $norm = $this->normalizeDigitsAndText($timeDisplay);
+        if (!preg_match('/(\d{1,2})\s*:\s*(\d{2})/', $norm, $m)) {
+            return [];
+        }
+        $h = (int) $m[1];
+        $min = str_pad($m[2], 2, '0', STR_PAD_LEFT);
+        $candidates = [sprintf('%02d:%s', $h, $min)];
+        if ($h >= 1 && $h <= 11) {
+            $candidates[] = sprintf('%02d:%s', $h + 12, $min);
+        } elseif ($h >= 13 && $h <= 23) {
+            $candidates[] = sprintf('%02d:%s', $h - 12, $min);
+        }
+        return array_values(array_unique($candidates));
+    }
+
+    private function matchSectorToExamRoom(int $secNum, string $secLabel, string $customName, Collection $rooms): ?ExamRoom
+    {
+        if ($rooms->isEmpty()) {
+            return null;
+        }
+
+        $indexed = $rooms->map(fn ($r) => [
+            'room' => $r,
+            'norm' => $this->normalizeDigitsAndText((string) $r->name),
+        ]);
+
+        // 1. Custom sector name match (e.g. "Lab 4" or "هۆڵی چوار")
+        if ($customName !== '') {
+            $cNorm = $this->normalizeDigitsAndText($customName);
+            foreach ($indexed as $item) {
+                if (
+                    $item['norm'] === $cNorm
+                    || $item['norm'] === ('کەرتی ' . $cNorm)
+                    || $item['norm'] === ('کەرت ' . $cNorm)
+                ) {
+                    return $item['room'];
+                }
+            }
+        }
+
+        // 2. Exact sector number name match (e.g. "کەرتی ١" => "کەرتی 1")
+        $wordMap = [
+            1 => 'یەکەم', 2 => 'دووەم', 3 => 'سێیەم', 4 => 'چوارەم', 5 => 'پێنجەم',
+            6 => 'شەشەم', 7 => 'حەوتەم', 8 => 'هەشتەم', 9 => 'نۆیەم', 10 => 'دەیەم',
+        ];
+        $exactTargets = [
+            'کەرتی ' . $secNum,
+            'کەرت ' . $secNum,
+            (string) $secNum,
+        ];
+        if (isset($wordMap[$secNum])) {
+            $exactTargets[] = 'کەرتی ' . $wordMap[$secNum];
+        }
+        foreach ($indexed as $item) {
+            if (in_array($item['norm'], $exactTargets, true)) {
+                return $item['room'];
+            }
+        }
+
+        // 3. Fallback: room name starting with کەرت and ending with the sector number
+        foreach ($indexed as $item) {
+            if (preg_match('/^کەرت.*\b' . $secNum . '$/u', $item['norm'])) {
+                return $item['room'];
+            }
+        }
+
+        return null;
     }
 
     private function formatSectorCoverTitle(int $secNum, string $secLabel, string $customName): string
