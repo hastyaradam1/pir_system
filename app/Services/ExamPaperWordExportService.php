@@ -190,6 +190,9 @@ class ExamPaperWordExportService
         $nameDotsCount = $isRtl
             ? max(24, min(38, (int) round(32 * (14 / max(9, $baseSize)))))
             : max(22, min(35, (int) round(29 * (14 / max(9, $baseSize)))));
+        if ($lang === 'ar') {
+            $nameDotsCount = max(18, $nameDotsCount - 5);
+        }
         $nameDots = str_repeat('.', $nameDotsCount);
 
         if ($lang === 'ku') {

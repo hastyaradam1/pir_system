@@ -248,8 +248,8 @@
             font-size: {{ $fontSize + 0.5 }}pt;
             font-weight: 700;
             color: #000000;
-            line-height: 1.04;
-            margin: 0;
+            line-height: 1.24;
+            margin: 0 0 2px;
             padding: 0;
             overflow-wrap: break-word;
         }
@@ -264,8 +264,8 @@
             font-size: {{ $fontSize }}pt;
             font-weight: 700;
             color: #000000;
-            line-height: 1.04;
-            margin-top: 0;
+            line-height: 1.24;
+            margin-top: 2px;
             display: flex;
             align-items: baseline;
             gap: 3px;
