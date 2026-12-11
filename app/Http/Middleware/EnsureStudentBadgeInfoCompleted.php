@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Controllers\StudentBadgeController;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -32,6 +33,10 @@ class EnsureStudentBadgeInfoCompleted
         $hasPhoto = filled(trim((string) $student->badge_photo));
 
         if ($hasBloodGroup && $hasPhoto) {
+            return $next($request);
+        }
+
+        if (!StudentBadgeController::isStageRequiredForBadge((int) $student->class_id)) {
             return $next($request);
         }
 

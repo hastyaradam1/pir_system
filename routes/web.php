@@ -306,6 +306,7 @@ Route::group(['middleware' => ['auth', 'role:Admin|SuperAdmin']], function () {
     Route::post('student/{id}/restore', [StudentController::class, 'restore'])->name('student.restore');
     Route::resource('student', StudentController::class);
     Route::put('student/{student}/group', [StudentController::class, 'updateGroup'])->name('student.update-group');
+    Route::put('student/{student}/serial', [StudentController::class, 'updateSerial'])->name('student.update-serial');
     Route::get('classes/students/sort/{id}', [GradeController::class, 'studentsSort'])->name('classes.students.sort');
     Route::post('classes/students/sort/{id}', [GradeController::class, 'updateStudentSort'])->name('classes.students.sort.update');
 
@@ -315,8 +316,8 @@ Route::group(['middleware' => ['auth', 'role:Admin|SuperAdmin']], function () {
 
     Route::get('/students/search', [StudentController::class, 'search'])->name('students.search');
     Route::get('/student-badges', [StudentBadgeController::class, 'index'])->name('admin.student-badges.index');
+    Route::post('/student-badges/required-stages', [StudentBadgeController::class, 'updateRequiredStages'])->name('admin.student-badges.update-required-stages');
     Route::get('/student-badges/print', [StudentBadgeController::class, 'print'])->name('admin.student-badges.print');
-    Route::post('/student-badges/{student}/update-info', [StudentBadgeController::class, 'updateInfo'])->name('admin.student-badges.update-info');
     Route::delete('/student-badges/{student}/photo', [StudentBadgeController::class, 'deletePhoto'])->name('admin.student-badges.delete-photo');
 
     Route::get('/student/export/download', [StudentController::class, 'export'])->name('student.export');

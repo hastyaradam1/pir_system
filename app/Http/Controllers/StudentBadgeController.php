@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Department;
 use App\Models\Grade;
+use App\Models\Setting;
 use App\Models\Student;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
@@ -13,6 +14,45 @@ use Inertia\Inertia;
 class StudentBadgeController extends Controller
 {
     public const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+    /**
+     * Normalize required stage IDs from settings (null/empty means Stage 1 by default).
+     *
+     * @return int[]
+     */
+    public static function getRequiredStageIds(): array
+    {
+        $raw = Setting::first()?->badge_required_stages;
+
+        if (!is_array($raw) || empty($raw)) {
+            $defaultStageIds = Grade::withoutGlobalScopes()
+                ->where(function ($q) {
+                    $q->where('class_numeric', 1)
+                        ->orWhere('class_name', 'like', '%یەکەم%')
+                        ->orWhere('class_name', 'like', '%١%')
+                        ->orWhere('class_name', 'like', '%1%');
+                })
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+            return array_values(array_unique(array_filter($defaultStageIds, fn ($id) => $id > 0)));
+        }
+
+        return array_values(array_unique(array_filter(
+            array_map(fn ($id) => (int) $id, $raw),
+            fn ($id) => $id > 0
+        )));
+    }
+
+    public static function isStageRequiredForBadge(?int $classId): bool
+    {
+        if (!$classId) {
+            return false;
+        }
+
+        return in_array((int) $classId, self::getRequiredStageIds(), true);
+    }
 
     /**
      * Display the student badge studio focused on Stage 1 (قۆناغی یەکەم).
@@ -127,6 +167,7 @@ class StudentBadgeController extends Controller
             ->values();
 
         $departments = Department::where('is_active', true)->orderBy('id')->get(['id', 'name', 'slug']);
+        $requiredStageIds = self::getRequiredStageIds();
 
         return Inertia::render('Student/Badges', [
             'students' => $students,
@@ -134,6 +175,7 @@ class StudentBadgeController extends Controller
             'allGrades' => $allGrades,
             'departments' => $departments,
             'bloodGroups' => self::BLOOD_GROUPS,
+            'requiredStageIds' => $requiredStageIds,
             'selectedDepartmentId' => $selectedDepartmentId,
             'defaults' => [
                 'institute_name' => 'پەیمانگەی ڕانیەی ناحکومی',
@@ -223,6 +265,38 @@ class StudentBadgeController extends Controller
             'ok' => true,
             'badge_photo' => null,
             'badge_photo_url' => null,
+        ]);
+    }
+
+    /**
+     * Save which grades/stages require students to submit blood group & live photo.
+     */
+    public function updateRequiredStages(Request $request)
+    {
+        $validated = $request->validate([
+            'stage_ids' => ['nullable', 'array'],
+            'stage_ids.*' => ['integer', 'exists:grades,id'],
+        ], [
+            'stage_ids.array' => 'لیستی قۆناغەکان نادروستە.',
+            'stage_ids.*.integer' => 'ناسنامەی قۆناغ دەبێت ژمارە بێت.',
+            'stage_ids.*.exists' => 'یەکێک لە قۆناغە هەڵبژێردراوەکان بوونی نییە.',
+        ]);
+
+        $stageIds = array_values(array_unique(array_map(
+            fn ($id) => (int) $id,
+            $validated['stage_ids'] ?? []
+        )));
+
+        $setting = Setting::first();
+        if ($setting) {
+            $setting->update(['badge_required_stages' => $stageIds]);
+        } else {
+            Setting::create(['badge_required_stages' => $stageIds]);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'requiredStageIds' => $stageIds,
         ]);
     }
 

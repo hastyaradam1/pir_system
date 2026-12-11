@@ -259,6 +259,43 @@ class StudentController extends Controller
         return back()->with('success', 'گرووپی خوێندکار بە سەرکەوتوویی نوێکرایەوە!');
     }
 
+    public function updateSerial(Request $request, Student $student)
+    {
+        $validated = $request->validate([
+            'serial_number' => 'required|string|max:255|unique:students,serial_number,' . $student->id,
+        ], [
+            'serial_number.required' => 'تکایە سڕیاڵ بنووسە',
+            'serial_number.string'   => 'سڕیاڵ دەبێت بە شێوەی دەق بێت',
+            'serial_number.max'      => 'سڕیاڵ نابێت لە 255 پیت زیاتر بێت',
+            'serial_number.unique'   => 'سڕیاڵ پێشتر هەبوو',
+        ]);
+
+        $serialNumber = trim($validated['serial_number']);
+
+        if ($serialNumber === '') {
+            return back()->withErrors([
+                'serial_number' => 'تکایە سڕیاڵ بنووسە',
+            ]);
+        }
+
+        $duplicate = Student::withoutGlobalScopes()
+            ->where('serial_number', $serialNumber)
+            ->where('id', '!=', $student->id)
+            ->exists();
+
+        if ($duplicate) {
+            return back()->withErrors([
+                'serial_number' => 'سڕیاڵ پێشتر هەبوو',
+            ]);
+        }
+
+        Student::withoutGlobalScopes()
+            ->where('id', $student->id)
+            ->update(['serial_number' => $serialNumber]);
+
+        return back()->with('success', 'سڕیاڵی خوێندکار بە سەرکەوتوویی نوێکرایەوە!');
+    }
+
     /**
      * Remove the specified student from storage.
      */

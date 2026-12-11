@@ -42,6 +42,7 @@ const props = defineProps<{
   allGrades: GradeItem[]
   departments: DepartmentItem[]
   bloodGroups: string[]
+  requiredStageIds?: number[]
   selectedDepartmentId?: number | null
   defaults: {
     institute_name: string
@@ -86,6 +87,35 @@ const statusMessage = ref<string>('')
 const errorMessage = ref<string>('')
 const badgePreviewRef = ref<HTMLElement | null>(null)
 const isExportingPng = ref<boolean>(false)
+
+const selectedRequiredStageIds = ref<number[]>(
+  (props.requiredStageIds ?? []).map((id) => Number(id)).filter((id) => id > 0),
+)
+const isSavingRequiredStages = ref<boolean>(false)
+
+function toggleRequiredStage(stageId: number) {
+  const id = Number(stageId)
+  if (selectedRequiredStageIds.value.includes(id)) {
+    selectedRequiredStageIds.value = selectedRequiredStageIds.value.filter((item) => item !== id)
+  } else {
+    selectedRequiredStageIds.value = [...selectedRequiredStageIds.value, id]
+  }
+}
+
+async function saveRequiredStages() {
+  isSavingRequiredStages.value = true
+  try {
+    const res = await axios.post(route('admin.student-badges.update-required-stages'), {
+      stage_ids: selectedRequiredStageIds.value,
+    })
+    selectedRequiredStageIds.value = (res.data.requiredStageIds ?? []).map((id: number | string) => Number(id))
+    flashStatus('قۆناغە داواکراوەکانی تۆمارکردنی وێنە و گروپی خوێن پاشەکەوت کران.')
+  } catch (err: any) {
+    flashError(err?.response?.data?.message || 'هەڵە لە پاشەکەوتکردنی قۆناغە داواکراوەکان.')
+  } finally {
+    isSavingRequiredStages.value = false
+  }
+}
 
 const activeGradesList = computed(() =>
   stageScope.value === 'stage_one' ? props.stageOneGrades : props.allGrades,
@@ -448,6 +478,53 @@ function openPrintSheet() {
                 {{ allVisibleSelected ? 'لابردنی هەموو هەڵبژێردراوەکان' : 'هەڵبژاردنی هەمووان' }}
               </button>
             </div>
+          </div>
+
+          <!-- Required Stages for Mandatory Blood Group & Live Photo Setup -->
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h2 class="font-bold text-slate-800 text-base">
+                  قۆناغە پێویستەکان بۆ تۆمارکردنی گروپی خوێن و وێنە
+                </h2>
+                <p class="text-xs text-slate-500 mt-0.5">
+                  تەنها خوێندکارانی قۆناغە هەڵبژێردراوەکان ناچار دەکرێن پێش چوونەژوورەوە گروپی خوێن و وێنەی ڕاستەوخۆ تۆمار بکەن.
+                </p>
+              </div>
+              <button
+                type="button"
+                @click="saveRequiredStages"
+                :disabled="isSavingRequiredStages"
+                class="px-4 py-2 rounded-xl bg-[#0f2a4a] hover:bg-[#091c33] disabled:opacity-50 text-white text-xs sm:text-sm font-semibold transition cursor-pointer"
+              >
+                {{ isSavingRequiredStages ? 'پاشەکەوتکردن...' : 'پاشەکەوتکردنی قۆناغەکان' }}
+              </button>
+            </div>
+
+            <div class="flex flex-wrap gap-2.5">
+              <label
+                v-for="g in allGrades"
+                :key="g.id"
+                class="inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-semibold cursor-pointer transition select-none"
+                :class="
+                  selectedRequiredStageIds.includes(Number(g.id))
+                    ? 'bg-blue-50 border-[#0f2a4a] text-[#0f2a4a]'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                "
+              >
+                <input
+                  type="checkbox"
+                  :checked="selectedRequiredStageIds.includes(Number(g.id))"
+                  @change="toggleRequiredStage(Number(g.id))"
+                  class="w-4 h-4 rounded border-slate-300 text-[#0f2a4a] focus:ring-[#0f2a4a]"
+                />
+                <span>{{ g.class_name }}</span>
+              </label>
+            </div>
+
+            <p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
+              ئەگەر هیچ قۆناغێک هەڵنەبژێردرێت، هیچ قۆناغێک ناچار ناکرێت بۆ پڕکردنەوەی ئەم فۆرمە لە کاتی چوونەژوورەوەدا.
+            </p>
           </div>
 
           <!-- Badge Customization Card -->

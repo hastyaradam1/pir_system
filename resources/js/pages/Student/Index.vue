@@ -103,6 +103,56 @@ function updateGroup() {
   })
 }
 
+// Inline Serial Update State and Methods
+const editingSerialId = ref(null)
+const editingSerialValue = ref('')
+const isUpdatingSerial = ref(false)
+
+function startEditSerial(student) {
+  if (isUpdatingSerial.value) return
+  editingSerialId.value = student.id
+  editingSerialValue.value = student.serial_number ?? ''
+}
+
+function cancelEditSerial() {
+  editingSerialId.value = null
+  editingSerialValue.value = ''
+}
+
+function saveSerial(student) {
+  if (editingSerialId.value !== student.id || isUpdatingSerial.value) return
+
+  const trimmed = String(editingSerialValue.value ?? '').trim()
+  const current = String(student.serial_number ?? '').trim()
+
+  if (!trimmed) {
+    toast.error('تکایە سڕیاڵ بنووسە')
+    return
+  }
+
+  if (trimmed === current) {
+    cancelEditSerial()
+    return
+  }
+
+  isUpdatingSerial.value = true
+  router.put(
+    route('student.update-serial', { student: student.id }),
+    { serial_number: trimmed },
+    {
+      preserveScroll: true,
+      onSuccess: () => {
+        isUpdatingSerial.value = false
+        cancelEditSerial()
+      },
+      onError: (errors) => {
+        isUpdatingSerial.value = false
+        toast.error(errors.serial_number || 'هەڵەیەک ڕوویدا')
+      },
+    },
+  )
+}
+
 function safeDeleteStudent() {
   if (!deleteId.value) return
   
@@ -262,7 +312,26 @@ const exportQuery = () => {
               <td class="border px-1 py-3 text-center">{{ key + 1 }}</td>
               <td class="border px-4 py-3">{{ student.name }}</td>
               <td class="border px-4 py-3 text-center">{{ student.class?.class_name ?? '-' }}</td>
-              <td class="border px-4 py-3 text-center">{{ student.serial_number ?? '-' }}</td>
+              <td
+                class="border px-4 py-3 text-center cursor-pointer hover:bg-gray-100"
+                title="دوو جار کلیک بکە بۆ گۆڕینی سڕیاڵ"
+                @dblclick="startEditSerial(student)"
+              >
+                <div v-if="editingSerialId === student.id" class="flex items-center justify-center gap-1" @click.stop>
+                  <input
+                    type="text"
+                    v-model="editingSerialValue"
+                    :disabled="isUpdatingSerial"
+                    dir="ltr"
+                    class="w-32 px-2 py-1 text-sm text-center border border-blue-500 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    @keydown.enter.prevent="saveSerial(student)"
+                    @keydown.esc.prevent="cancelEditSerial"
+                    @blur="saveSerial(student)"
+                    autofocus
+                  />
+                </div>
+                <span v-else>{{ student.serial_number ?? '-' }}</span>
+              </td>
               <td class="border px-4 py-3 text-center">{{ student.zh_tomar ?? '-' }}</td>
               <td class="border px-4 py-3 text-center">{{ student.phone_number ?? '-' }}</td>
               <td class="border px-4 py-3 text-center cursor-pointer hover:bg-gray-100" title="دوو جار کلیک بکە بۆ گۆڕینی گرووپ" @dblclick="openGroupModal(student)">{{ student.group }}</td>
@@ -296,7 +365,27 @@ const exportQuery = () => {
       <div class="md:hidden">
         <div v-for="student in students.data" :key="student.id" class="bg-white shadow-md rounded-lg p-4 mb-4">
           <p class="font-semibold text-gray-700">ناو: {{ student.name }}</p>
-          <p class="text-gray-600">سڕیاڵ: {{ student.serial_number ?? '-' }}</p>
+          <p
+            class="text-gray-600 cursor-pointer hover:bg-gray-100 p-1 rounded"
+            title="دوو جار کلیک بکە بۆ گۆڕینی سڕیاڵ"
+            @dblclick="startEditSerial(student)"
+          >
+            <span>سڕیاڵ: </span>
+            <span v-if="editingSerialId === student.id" class="inline-flex items-center gap-1" @click.stop>
+              <input
+                type="text"
+                v-model="editingSerialValue"
+                :disabled="isUpdatingSerial"
+                dir="ltr"
+                class="w-32 px-2 py-0.5 text-sm border border-blue-500 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                @keydown.enter.prevent="saveSerial(student)"
+                @keydown.esc.prevent="cancelEditSerial"
+                @blur="saveSerial(student)"
+                autofocus
+              />
+            </span>
+            <span v-else>{{ student.serial_number ?? '-' }}</span>
+          </p>
           <p class="text-gray-600">ژ. تومار: {{ student.zh_tomar ?? '-' }}</p>
           <p class="text-gray-600 cursor-pointer hover:bg-gray-100 p-1 rounded inline-block" title="دوو جار کلیک بکە بۆ گۆڕینی گرووپ" @dblclick="openGroupModal(student)">گرووپ: {{ student.group }}</p>
           <div class="flex justify-end mt-2 space-x-2">

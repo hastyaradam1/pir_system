@@ -15,6 +15,7 @@ protected $fillable = [
     'single_lesson_duration',
     'double_lesson_duration',
     'student_login',
+    'badge_required_stages',
     'backup_enabled',
     'future_stage_closes_at',
     'period_start',
@@ -39,6 +40,7 @@ protected $fillable = [
     // Automatically cast 'allowed_days' JSON to an array
     protected $casts = [
         'allowed_days' => 'array',
+        'badge_required_stages' => 'array',
         'backup_enabled' => 'boolean',
         'future_stage_closes_at' => 'datetime',
     ];

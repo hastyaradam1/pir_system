@@ -101,8 +101,8 @@ if (typeof window !== 'undefined' && 'FaceDetector' in window) {
 
 const ANALYSIS_W = 160
 const ANALYSIS_H = 200
-const CAPTURE_W = 640
-const CAPTURE_H = 800
+const CAPTURE_W = 480
+const CAPTURE_H = 600
 const COUNTDOWN_MS = 3000
 
 function computePortraitCrop(vw: number, vh: number) {
@@ -670,7 +670,9 @@ function capturePhoto() {
         isCapturing = false
         return
       }
-      const file = new File([blob], `live-photo-${Date.now()}.jpg`, { type: 'image/jpeg' })
+      const isWebp = blob.type === 'image/webp'
+      const filename = `live-photo-${Date.now()}.${isWebp ? 'webp' : 'jpg'}`
+      const file = new File([blob], filename, { type: isWebp ? 'image/webp' : 'image/jpeg' })
       form.photo = file
 
       if (capturedPreviewUrl.value && capturedPreviewUrl.value.startsWith('blob:')) {
@@ -680,8 +682,8 @@ function capturePhoto() {
       form.clearErrors('photo')
       stopCamera()
     },
-    'image/jpeg',
-    0.92,
+    'image/webp',
+    0.82,
   )
 }
 

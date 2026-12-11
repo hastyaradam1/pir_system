@@ -11,15 +11,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('graduation_payments', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('student_graduation_id')->constrained()->onDelete('cascade');
-            $table->decimal('amount', 10, 2);
-            $table->date('payment_date');
-            $table->string('note')->nullable();
-            $table->timestamps();
-            $table->softDeletes();
-        });
+        if (!Schema::hasTable('graduation_payments')) {
+            Schema::create('graduation_payments', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('student_graduation_id')->constrained()->onDelete('cascade');
+                $table->decimal('amount', 10, 2);
+                $table->date('payment_date');
+                $table->string('note')->nullable();
+                $table->timestamps();
+                $table->softDeletes();
+            });
+        }
     }
 
     /**

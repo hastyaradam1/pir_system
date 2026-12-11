@@ -22,6 +22,10 @@ class StudentBadgeSetupController extends Controller
             return redirect()->route('home');
         }
 
+        if (!StudentBadgeController::isStageRequiredForBadge((int) $student->class_id)) {
+            return redirect()->route('home');
+        }
+
         if (filled(trim((string) $student->blood_group)) && filled(trim((string) $student->badge_photo))) {
             return redirect()->route('home');
         }
@@ -87,9 +91,42 @@ class StudentBadgeSetupController extends Controller
             }
 
             $file = $request->file('photo');
-            $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
-            $filename = 'student_' . $student->id . '_' . Str::random(10) . '.' . $ext;
-            $file->move($absDir, $filename);
+            $savedAsWebp = false;
+            $filename = 'student_' . $student->id . '_' . Str::random(10) . '.webp';
+            $targetPath = $absDir . DIRECTORY_SEPARATOR . $filename;
+
+            if (function_exists('imagewebp')) {
+                $rawContent = @file_get_contents($file->getRealPath());
+                $img = $rawContent ? @imagecreatefromstring($rawContent) : false;
+                if ($img !== false) {
+                    $w = imagesx($img);
+                    $h = imagesy($img);
+                    $maxW = 480;
+                    $maxH = 600;
+                    if ($w > $maxW || $h > $maxH) {
+                        $ratio = min($maxW / max($w, 1), $maxH / max($h, 1));
+                        $nw = max(1, (int) round($w * $ratio));
+                        $nh = max(1, (int) round($h * $ratio));
+                        $resized = imagecreatetruecolor($nw, $nh);
+                        imagealphablending($resized, false);
+                        imagesavealpha($resized, true);
+                        imagecopyresampled($resized, $img, 0, 0, 0, 0, $nw, $nh, $w, $h);
+                        imagedestroy($img);
+                        $img = $resized;
+                    }
+                    imagepalettetotruecolor($img);
+                    imagealphablending($img, true);
+                    imagesavealpha($img, true);
+                    $savedAsWebp = (bool) @imagewebp($img, $targetPath, 82);
+                    imagedestroy($img);
+                }
+            }
+
+            if (!$savedAsWebp) {
+                $ext = strtolower($file->getClientOriginalExtension() ?: 'webp');
+                $filename = 'student_' . $student->id . '_' . Str::random(10) . '.' . $ext;
+                $file->move($absDir, $filename);
+            }
 
             $updates['badge_photo'] = $dir . '/' . $filename;
         }
