@@ -744,7 +744,7 @@
                 display: block;
             }
             .exam-footer {
-                margin-top: 16px;
+                margin-top: var(--print-footer-push, 16px);
                 break-inside: avoid;
                 page-break-inside: avoid;
             }
@@ -1075,15 +1075,19 @@
             document.querySelectorAll('.question-divider.hide-print-divider').forEach((hr) => {
                 hr.classList.remove('hide-print-divider');
             });
+            if (footerEl) {
+                footerEl.style.removeProperty('--print-footer-push');
+            }
 
             const headerH = headerEl ? headerEl.getBoundingClientRect().height : 0;
             const noteH = noteEl ? (noteEl.getBoundingClientRect().height + 8) : 0;
             const bodyPadTop = 8;
+            const bodyPadBottom = 6;
             const spacerTop = 10;
             const spacerBottom = 12;
-            const safety = 4;
+            const safety = 18;
 
-            let available = pageHeight - headerH - bodyPadTop - spacerTop - spacerBottom - safety;
+            let available = pageHeight - headerH - bodyPadTop - bodyPadBottom - spacerTop - spacerBottom - safety;
             const nextPageAvailable = pageHeight - spacerTop - spacerBottom - safety;
             let used = noteH;
 
@@ -1103,9 +1107,18 @@
 
             if (footerEl) {
                 const footerHr = footerEl.querySelector(':scope > .question-divider');
-                const footerH = footerEl.getBoundingClientRect().height + 16;
-                if (used + footerH > available && footerHr) {
-                    footerHr.classList.add('hide-print-divider');
+                const baseFooterH = footerEl.getBoundingClientRect().height;
+                const minGap = 16;
+
+                if (used + baseFooterH + minGap > available) {
+                    if (footerHr) footerHr.classList.add('hide-print-divider');
+                    const hrH = footerHr ? (footerHr.getBoundingClientRect().height + 24) : 0;
+                    const cleanFooterH = Math.max(0, baseFooterH - hrH);
+                    const push = Math.max(minGap, Math.floor(nextPageAvailable - cleanFooterH - 14));
+                    footerEl.style.setProperty('--print-footer-push', `${push}px`);
+                } else {
+                    const push = Math.max(minGap, Math.floor(available - used - baseFooterH - 14));
+                    footerEl.style.setProperty('--print-footer-push', `${push}px`);
                 }
             }
         }

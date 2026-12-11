@@ -155,6 +155,7 @@ class HomeController extends Controller
             return Inertia::render('Home/TeacherDashboard', [
                 'teacher' => $teacher,
                 'disable' => $disable,
+                'allowExamPapers' => (bool) ($settings?->allow_teacher_exam_papers ?? true),
                 'subjects' => $subjects,
             ]);
         } elseif ($user->hasRole('Student')) {

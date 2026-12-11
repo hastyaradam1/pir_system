@@ -68,15 +68,16 @@ class ExamPaperWordExportService
             $questionRows[] = $noteXml !== '' ? $noteXml : $this->tinySpacerParagraphXml();
         }
 
-        // Footer inside body frame (table insideH draws the dashed divider automatically only when on the same page)
-        $footerXml = $this->buildFooterXml($paper, $innerW, $font, $baseSize, $isRtl, $isRtlContent)
+        // Footer pinned to the bottom of the final page via sectPr <w:footerReference w:type="default"/>
+        $footerXml = $this->dashedDividerXml()
+            . $this->buildFooterXml($paper, $innerW, $font, $baseSize, $isRtl, $isRtlContent)
             . $this->tinySpacerParagraphXml();
 
-        $masterXml = $this->buildMasterFrameTable($headerXml, $scoreCircleRun, $questionRows, $footerXml, $contentW, $bodyPadX, $isRtl);
+        $masterXml = $this->buildMasterFrameTable($headerXml, $scoreCircleRun, $questionRows, $contentW, $bodyPadX, $isRtl);
         // OOXML body should end with a tiny paragraph after a table so Word never creates an extra blank page
         $masterXml .= $this->tinySpacerParagraphXml();
 
-        return $this->packageDocx($masterXml, $font, $isRtl);
+        return $this->packageDocx($masterXml, $footerXml, $contentW, $bodyPadX, $font, $isRtl);
     }
 
     private function tinySpacerParagraphXml(string $extraRunXml = ''): string
@@ -90,7 +91,7 @@ class ExamPaperWordExportService
     /**
      * @param  array<int, string>  $questionRows
      */
-    private function buildMasterFrameTable(string $headerInnerXml, string $scoreCircleRun, array $questionRows, string $footerInnerXml, int $contentW, int $bodyPadX, bool $isRtl): string
+    private function buildMasterFrameTable(string $headerInnerXml, string $scoreCircleRun, array $questionRows, int $contentW, int $bodyPadX, bool $isRtl): string
     {
         // Outer full-page border is drawn by <w:pgBorders> so it always reaches the bottom of every page.
         // Table-level insideH draws the dashed divider ONLY between rows on the same page.
@@ -149,20 +150,6 @@ class ExamPaperWordExportService
 
             $rowsXml .= '<w:tr><w:trPr><w:cantSplit/></w:trPr>' . $qCell . '</w:tr>';
         }
-
-        // Last Row: Footer cell
-        $footerCell = '<w:tc><w:tcPr>'
-            . '<w:tcW w:w="' . $contentW . '" w:type="dxa"/>'
-            . '<w:tcMar>'
-            . '<w:top w:w="100" w:type="dxa"/><w:left w:w="' . $bodyPadX . '" w:type="dxa"/>'
-            . '<w:bottom w:w="160" w:type="dxa"/><w:right w:w="' . $bodyPadX . '" w:type="dxa"/>'
-            . '</w:tcMar>'
-            . '<w:vAlign w:val="bottom"/>'
-            . '</w:tcPr>'
-            . $footerInnerXml
-            . '</w:tc>';
-
-        $rowsXml .= '<w:tr><w:trPr><w:cantSplit/></w:trPr>' . $footerCell . '</w:tr>';
 
         return '<w:tbl>' . $tblPr . $grid . $rowsXml . '</w:tbl>';
     }
@@ -1046,7 +1033,7 @@ class ExamPaperWordExportService
         return is_file($storageCandidate) ? $storageCandidate : null;
     }
 
-    private function packageDocx(string $bodyXml, string $font, bool $isRtl): string
+    private function packageDocx(string $bodyXml, string $footerXml, int $contentW, int $bodyPadX, string $font, bool $isRtl): string
     {
         $tmpPath = tempnam(sys_get_temp_dir(), 'exam_paper_');
         if ($tmpPath === false) {
@@ -1073,6 +1060,8 @@ class ExamPaperWordExportService
             . '<Default Extension="xml" ContentType="application/xml"/>'
             . $extraTypes
             . '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+            . '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>'
+            . '<Override PartName="/word/footer2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>'
             . '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
             . '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
             . '</Types>';
@@ -1083,7 +1072,9 @@ class ExamPaperWordExportService
             . '</Relationships>';
 
         $docRelsItems = '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
-            . '<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>';
+            . '<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>'
+            . '<Relationship Id="rIdFooter1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>'
+            . '<Relationship Id="rIdFooterFirst" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/>';
         foreach ($this->images as $img) {
             $target = str_replace('word/', '', $img['zipPath']);
             $docRelsItems .= '<Relationship Id="' . $img['relId'] . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="' . $target . '"/>';
@@ -1092,6 +1083,31 @@ class ExamPaperWordExportService
             . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
             . $docRelsItems
             . '</Relationships>';
+
+        $footerTblPr = '<w:tblPr>'
+            . '<w:tblW w:w="' . $contentW . '" w:type="dxa"/>'
+            . '<w:tblBorders>'
+            . '<w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>'
+            . '</w:tblBorders>'
+            . '<w:tblLayout w:type="fixed"/>'
+            . '</w:tblPr>';
+        $footerCell = '<w:tc><w:tcPr>'
+            . '<w:tcW w:w="' . $contentW . '" w:type="dxa"/>'
+            . '<w:tcMar>'
+            . '<w:top w:w="0" w:type="dxa"/><w:left w:w="' . $bodyPadX . '" w:type="dxa"/>'
+            . '<w:bottom w:w="0" w:type="dxa"/><w:right w:w="' . $bodyPadX . '" w:type="dxa"/>'
+            . '</w:tcMar>'
+            . '</w:tcPr>' . $footerXml . '</w:tc>';
+        $footerDoc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            . '<w:tbl>' . $footerTblPr . '<w:tblGrid><w:gridCol w:w="' . $contentW . '"/></w:tblGrid><w:tr>' . $footerCell . '</w:tr></w:tbl>'
+            . $this->tinySpacerParagraphXml()
+            . '</w:ftr>';
+
+        $firstPageEmptyFooterDoc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            . $this->tinySpacerParagraphXml()
+            . '</w:ftr>';
 
         $styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             . '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
@@ -1126,9 +1142,12 @@ class ExamPaperWordExportService
             . '</w:pgBorders>';
 
         $sectPr = '<w:sectPr>'
+            . '<w:footerReference w:type="default" r:id="rIdFooter1"/>'
+            . '<w:footerReference w:type="first" r:id="rIdFooterFirst"/>'
             . '<w:pgSz w:w="' . self::A4_W . '" w:h="' . self::A4_H . '"/>'
-            . '<w:pgMar w:top="' . self::MARGIN_Y . '" w:right="' . self::MARGIN_X . '" w:bottom="' . self::MARGIN_Y . '" w:left="' . self::MARGIN_X . '" w:header="200" w:footer="200" w:gutter="0"/>'
+            . '<w:pgMar w:top="' . self::MARGIN_Y . '" w:right="' . self::MARGIN_X . '" w:bottom="' . self::MARGIN_Y . '" w:left="' . self::MARGIN_X . '" w:header="200" w:footer="540" w:gutter="0"/>'
             . $pgBorders
+            . '<w:titlePg/>'
             . ($isRtl ? '<w:bidi/>' : '')
             . '</w:sectPr>';
 
@@ -1144,6 +1163,8 @@ class ExamPaperWordExportService
         $zip->addFromString('[Content_Types].xml', $contentTypes);
         $zip->addFromString('_rels/.rels', $rootRels);
         $zip->addFromString('word/_rels/document.xml.rels', $docRels);
+        $zip->addFromString('word/footer1.xml', $footerDoc);
+        $zip->addFromString('word/footer2.xml', $firstPageEmptyFooterDoc);
         $zip->addFromString('word/styles.xml', $styles);
         $zip->addFromString('word/settings.xml', $settings);
         $zip->addFromString('word/document.xml', $document);

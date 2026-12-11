@@ -48,6 +48,7 @@ const form = useForm({
   allow_rozhana_s2: !!(props.settings?.allow_rozhana_s2 ?? 1),
   allow_practically_s2: !!(props.settings?.allow_practically_s2 ?? 1),
   allow_theory_s2: !!(props.settings?.allow_theory_s2 ?? 1),
+  allow_teacher_exam_papers: !!(props.settings?.allow_teacher_exam_papers ?? 1),
   allow_student_show_marks: !!(props.settings?.allow_student_show_marks ?? 1),
   allow_student_show_results: !!(props.settings?.allow_student_show_results ?? 1),
   season: props.settings?.season || 's1',
@@ -123,6 +124,7 @@ const submitForm = () => {
     allow_rozhana_s2: data.allow_rozhana_s2 ? 1 : 0,
     allow_practically_s2: data.allow_practically_s2 ? 1 : 0,
     allow_theory_s2: data.allow_theory_s2 ? 1 : 0,
+    allow_teacher_exam_papers: data.allow_teacher_exam_papers ? 1 : 0,
     allow_student_show_marks: data.allow_student_show_marks ? 1 : 0,
     allow_student_show_results: data.allow_student_show_results ? 1 : 0,
     manager: data.manager,
@@ -228,6 +230,34 @@ const submitForm = () => {
                     </span>
                   </div>
                 </div>
+              </div>
+            </div>
+
+            <!-- Exam Papers Access for Teachers -->
+            <div class="mt-6 bg-white p-5 rounded-xl border border-sky-100 shadow-sm">
+              <div
+                @click="form.allow_teacher_exam_papers = !form.allow_teacher_exam_papers"
+                class="flex items-center justify-between gap-4 p-3.5 rounded-lg border transition-all cursor-pointer select-none"
+                :class="form.allow_teacher_exam_papers ? 'bg-sky-50 border-sky-200' : 'bg-gray-50 border-gray-200 opacity-75'"
+              >
+                <div class="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    v-model="form.allow_teacher_exam_papers"
+                    @click.stop
+                    class="w-5 h-5 accent-sky-600"
+                  />
+                  <div>
+                    <span class="font-bold text-gray-800 block text-base">📄 دروستکردن و دەستکاریکردنی پرسیاری تاقیکردنەوە</span>
+                    <span class="text-sm text-gray-600 mt-0.5 block">کردنەوە یان داخستنی بەشی دانانی ئەسیلە بۆ سەرجەم مامۆستایان</span>
+                  </div>
+                </div>
+                <span
+                  class="text-xs font-bold px-3 py-1 rounded-full shadow-sm shrink-0"
+                  :class="form.allow_teacher_exam_papers ? 'bg-green-600 text-white' : 'bg-red-500 text-white'"
+                >
+                  {{ form.allow_teacher_exam_papers ? '✓ کراوە' : '✗ داخراوە' }}
+                </span>
               </div>
             </div>
           </div>

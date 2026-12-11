@@ -23,6 +23,16 @@ class ExamPaperController extends Controller
 
     private function resolveTeacherAndVerifySubject(Subject $subject)
     {
+        if (! (bool) (\App\Models\Setting::first()?->allow_teacher_exam_papers ?? true)) {
+            $inertiaResponse = Inertia::render('Errors/AccessDenied', [
+                'status' => 403,
+                'message' => 'دروستکردن و دەستکاریکردنی پرسیارەکانی تاقیکردنەوە لە لایەن بەڕێوەبەرەوە داخراوە.',
+                'subjectName' => $subject->name,
+            ])->toResponse(request())->setStatusCode(403);
+
+            abort($inertiaResponse);
+        }
+
         $user = Auth::user();
         $teacher = $user?->teacher;
 

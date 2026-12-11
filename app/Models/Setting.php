@@ -25,6 +25,7 @@ protected $fillable = [
     'allow_rozhana_s2',
     'allow_practically_s2',
     'allow_theory_s2',
+    'allow_teacher_exam_papers',
     'allow_student_show_marks',
     'allow_student_show_results',
     'season',

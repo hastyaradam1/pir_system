@@ -11,6 +11,10 @@ const props = defineProps({
   teacher: Object,
   subjects: Object,
   disable: Boolean,
+  allowExamPapers: {
+    type: Boolean,
+    default: true,
+  },
 });
 
 const page = usePage();
@@ -260,6 +264,7 @@ function takeJointQuiz() {
                       </Link>
 
                       <Link
+                        v-if="allowExamPapers"
                         :href="route('teacher.subject.exam-papers.index', subject.id)"
                         class="inline-flex items-center gap-1 bg-sky-50 text-sky-900 border border-sky-200 text- font-semibold px-2.5 py-2 rounded-lg hover:bg-sky-600 hover:text-white transition whitespace-nowrap"
                       >
@@ -365,6 +370,7 @@ function takeJointQuiz() {
               </div>
 
               <Link
+                v-if="allowExamPapers"
                 :href="route('teacher.subject.exam-papers.index', subject.id)"
                 class="bg-sky-50 text-sky-800 border border-sky-200 text-xs font-semibold text-center py-2.5 rounded-xl hover:bg-sky-600 hover:text-white transition"
               >
