@@ -443,6 +443,7 @@ Route::group(['middleware' => ['auth', 'role:Teacher']], function () {
         Route::get('/', [ExamPaperController::class, 'index'])->name('index');
         Route::get('/create', [ExamPaperController::class, 'create'])->name('create');
         Route::post('/', [ExamPaperController::class, 'store'])->name('store');
+        Route::post('/copy-from-subject', [ExamPaperController::class, 'copyFromSubject'])->name('copy-from-subject');
         Route::post('/upload-image', [ExamPaperController::class, 'uploadImage'])->name('upload-image');
         Route::get('/{examPaper}/edit', [ExamPaperController::class, 'edit'])->name('edit');
         Route::put('/{examPaper}', [ExamPaperController::class, 'update'])->name('update');

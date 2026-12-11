@@ -522,6 +522,30 @@
             padding-{{ $isRtl ? 'right' : 'left' }}: 12px;
         }
 
+        .sub-q-item.extra-spacing-1 {
+            margin-bottom: 24px;
+        }
+
+        .sub-q-item.extra-spacing-2 {
+            margin-bottom: 44px;
+        }
+
+        .sub-q-item.extra-spacing-3 {
+            margin-bottom: 68px;
+        }
+
+        .sub-q-extra-gap-1 {
+            height: 32px;
+        }
+
+        .sub-q-extra-gap-2 {
+            height: 58px;
+        }
+
+        .sub-q-extra-gap-3 {
+            height: 92px;
+        }
+
         .sub-q-row {
             display: flex;
             align-items: baseline;
@@ -539,12 +563,38 @@
             padding-{{ $isRtl ? 'right' : 'left' }}: 22px;
         }
 
+        .answer-lines.extra-spacing-1 {
+            margin-top: 12px;
+        }
+
+        .answer-lines.extra-spacing-2 {
+            margin-top: 18px;
+        }
+
+        .answer-lines.extra-spacing-3 {
+            margin-top: 24px;
+        }
+
         .answer-line {
-            border-bottom: 1px dotted #000000;
             height: 22px;
             display: flex;
             align-items: flex-end;
             margin-bottom: 3px;
+        }
+
+        .answer-lines.extra-spacing-1 .answer-line {
+            height: 32px;
+            margin-bottom: 12px;
+        }
+
+        .answer-lines.extra-spacing-2 .answer-line {
+            height: 44px;
+            margin-bottom: 18px;
+        }
+
+        .answer-lines.extra-spacing-3 .answer-line {
+            height: 58px;
+            margin-bottom: 24px;
         }
 
         /* Matching Plain Text Layout */
@@ -780,8 +830,12 @@
                                         $subMarks = (float) ($sub['marks'] ?? 0);
                                         $linesCount = max(0, min(15, (int) ($sub['answer_lines'] ?? 0)));
                                         $numberedLines = !empty($sub['numbered_lines']);
+                                        $rawSpacing = $sub['extra_spacing'] ?? 0;
+                                        $spacingLevel = is_numeric($rawSpacing)
+                                            ? max(0, min(3, (int) $rawSpacing))
+                                            : (!empty($rawSpacing) ? 1 : 0);
                                     @endphp
-                                    <div class="sub-q-item">
+                                    <div class="sub-q-item {{ $spacingLevel > 0 ? 'extra-spacing-' . $spacingLevel : '' }}">
                                         <div class="sub-q-row">
                                             <div><strong>{{ $letter }}\</strong> {{ $sub['text'] ?? '' }}</div>
                                             @if($subMarks > 0)
@@ -789,13 +843,15 @@
                                             @endif
                                         </div>
                                         @if($linesCount > 0)
-                                            <div class="answer-lines">
+                                            <div class="answer-lines {{ $spacingLevel > 0 ? 'extra-spacing-' . $spacingLevel : '' }}">
                                                 @for($l = 1; $l <= $linesCount; $l++)
                                                     <div class="answer-line">
                                                         @if($numberedLines) <span>{{ $locNum($l) }}-</span> @endif
                                                     </div>
                                                 @endfor
                                             </div>
+                                        @elseif($spacingLevel > 0)
+                                            <div class="sub-q-extra-gap-{{ $spacingLevel }}"></div>
                                         @endif
                                     </div>
                                 @endforeach

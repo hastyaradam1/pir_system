@@ -53,6 +53,26 @@ const form = useForm({
 const showPreview = ref(true);
 const activeSection = ref('questions'); // header | questions | footer
 const uploadingIndex = ref(null);
+const collapsedQuestions = ref({});
+
+function toggleQuestionCollapse(q, qIdx) {
+  const key = q.id ?? qIdx;
+  collapsedQuestions.value[key] = !collapsedQuestions.value[key];
+}
+
+function isQuestionCollapsed(q, qIdx) {
+  const key = q.id ?? qIdx;
+  return Boolean(collapsedQuestions.value[key]);
+}
+
+function setAllQuestionsCollapsed(collapsed) {
+  const next = {};
+  form.questions.forEach((q, idx) => {
+    const key = q.id ?? idx;
+    next[key] = collapsed;
+  });
+  collapsedQuestions.value = next;
+}
 
 const isRtl = computed(() => form.language === 'ku' || form.language === 'ar');
 
@@ -183,8 +203,8 @@ function addQuestion(type) {
   } else if (type === 'sub_questions') {
     base.marks = 16;
     base.sub_questions = [
-      { label: isRtl.value ? 'أ' : 'A', text: '', marks: 8, answer_lines: 0, numbered_lines: false },
-      { label: isRtl.value ? 'ب' : 'B', text: '', marks: 8, answer_lines: 3, numbered_lines: true },
+      { label: isRtl.value ? 'أ' : 'A', text: '', marks: 8, answer_lines: 0, numbered_lines: false, extra_spacing: 0 },
+      { label: isRtl.value ? 'ب' : 'B', text: '', marks: 8, answer_lines: 0, numbered_lines: false, extra_spacing: 0 },
     ];
   } else if (type === 'fill_blank') {
     base.marks = 10;
@@ -870,8 +890,24 @@ function questionTypeName(type) {
           <div v-show="activeSection === 'questions'" class="space-y-4">
             <!-- Quick Add Question Palette -->
             <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-              <div class="text-sm font-bold text-slate-700 mb-3 flex items-center justify-between">
+              <div class="text-sm font-bold text-slate-700 mb-3 flex items-center justify-between gap-2 flex-wrap">
                 <span>➕ زیادکردنی پرسیاری نوێ (جۆرەکەی هەڵبژێرە):</span>
+                <div v-if="form.questions.length > 0" class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    @click="setAllQuestionsCollapsed(true)"
+                    class="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition cursor-pointer"
+                  >
+                    شاردنەوەی هەموو
+                  </button>
+                  <button
+                    type="button"
+                    @click="setAllQuestionsCollapsed(false)"
+                    class="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition cursor-pointer"
+                  >
+                    کردنەوەی هەموو
+                  </button>
+                </div>
               </div>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <button
@@ -951,6 +987,14 @@ function questionTypeName(type) {
                   </button>
                   <button
                     type="button"
+                    @click="toggleQuestionCollapse(q, qIdx)"
+                    class="h-8 px-2.5 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-bold cursor-pointer"
+                    :title="isQuestionCollapsed(q, qIdx) ? 'کردنەوەی پرسیار' : 'شاردنەوەی پرسیار'"
+                  >
+                    {{ isQuestionCollapsed(q, qIdx) ? 'کردنەوە ▾' : 'شاردنەوە ▴' }}
+                  </button>
+                  <button
+                    type="button"
                     @click="removeQuestion(qIdx)"
                     class="w-8 h-8 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-600 hover:text-white text-sm cursor-pointer"
                     title="سڕینەوە"
@@ -960,8 +1004,8 @@ function questionTypeName(type) {
                 </div>
               </div>
 
-                <!-- Question Card Body -->
-              <div class="p-4 space-y-3.5">
+              <!-- Question Card Body -->
+              <div v-show="!isQuestionCollapsed(q, qIdx)" class="p-4 space-y-3.5">
                 <!-- Question Title + Image Upload -->
                 <div class="flex flex-col sm:flex-row gap-2.5">
                   <input
@@ -1252,11 +1296,24 @@ function questionTypeName(type) {
                         <input v-model="sub.numbered_lines" type="checkbox" class="w-4 h-4 rounded border-slate-300 text-indigo-600" />
                         <span>ژمارەدار بێت (1- , 2- , 3-)</span>
                       </label>
+                      <label class="flex items-center gap-2">
+                        <span>بۆشایی وەڵام:</span>
+                        <select
+                          :value="typeof sub.extra_spacing === 'number' ? sub.extra_spacing : (sub.extra_spacing ? 1 : 0)"
+                          @change="(e) => (sub.extra_spacing = Number(e.target.value))"
+                          class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-sm font-semibold"
+                        >
+                          <option :value="0">ئاسایی</option>
+                          <option :value="1">مامناوەند</option>
+                          <option :value="2">زۆر</option>
+                          <option :value="3">زۆر زۆر</option>
+                        </select>
+                      </label>
                     </div>
                   </div>
                   <button
                     type="button"
-                    @click="q.sub_questions.push({ label: previewLabels.letters[q.sub_questions.length] || String(q.sub_questions.length + 1), text: '', marks: 5, answer_lines: 0, numbered_lines: false }); syncSubQuestionMarks(q)"
+                    @click="q.sub_questions.push({ label: previewLabels.letters[q.sub_questions.length] || String(q.sub_questions.length + 1), text: '', marks: 5, answer_lines: 0, numbered_lines: false, extra_spacing: 0 }); syncSubQuestionMarks(q)"
                     class="text-sm font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
                   >
                     + زیادکردنی لق (A\ , B\ , C\)
@@ -1616,23 +1673,43 @@ function questionTypeName(type) {
                       </div>
 
                       <!-- Sub-questions Preview -->
-                      <div v-else-if="q.type === 'sub_questions'" class="space-y-2.5" :class="isRtl ? 'pr-3' : 'pl-3'">
-                        <div v-for="(sub, sIdx) in q.sub_questions" :key="sIdx">
+                      <div v-else-if="q.type === 'sub_questions'" :class="isRtl ? 'pr-3' : 'pl-3'">
+                        <div
+                          v-for="(sub, sIdx) in q.sub_questions"
+                          :key="sIdx"
+                          :set="(spLevel = typeof sub.extra_spacing === 'number' ? sub.extra_spacing : (sub.extra_spacing ? 1 : 0))"
+                          :class="[
+                            spLevel === 3 ? 'mb-16' : spLevel === 2 ? 'mb-11' : spLevel === 1 ? 'mb-6' : 'mb-2.5',
+                          ]"
+                        >
                           <div class="flex items-baseline justify-between gap-2">
                             <div><strong>{{ sub.label || previewLabels.letters[sIdx] }}\</strong> {{ sub.text }}</div>
                             <div v-if="sub.marks > 0" class="font-bold whitespace-nowrap text-[0.95em]">
                               {{ formatMarksLabel(sub.marks) }}
                             </div>
                           </div>
-                          <div v-if="sub.answer_lines > 0" class="mt-1 space-y-1.5" :class="isRtl ? 'pr-5' : 'pl-5'">
+                          <div
+                            v-if="sub.answer_lines > 0"
+                            :class="[
+                              isRtl ? 'pr-5' : 'pl-5',
+                              spLevel === 3 ? 'mt-5 space-y-6' : spLevel === 2 ? 'mt-4 space-y-4.5' : spLevel === 1 ? 'mt-3 space-y-3.5' : 'mt-1 space-y-1.5',
+                            ]"
+                          >
                         <div
                           v-for="l in sub.answer_lines"
                           :key="l"
-                          class="border-b border-dotted border-black h-5 flex items-end text-[0.92em]"
+                          :class="[
+                            'flex items-end text-[0.92em]',
+                            spLevel === 3 ? 'h-12' : spLevel === 2 ? 'h-10' : spLevel === 1 ? 'h-8' : 'h-5',
+                          ]"
                         >
                           <span v-if="sub.numbered_lines">{{ fmtNum(l) }}-</span>
                         </div>
                           </div>
+                          <div
+                            v-else-if="spLevel > 0"
+                            :class="spLevel === 3 ? 'h-24' : spLevel === 2 ? 'h-14' : 'h-8'"
+                          ></div>
                         </div>
                       </div>
 

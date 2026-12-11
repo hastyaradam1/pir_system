@@ -75,6 +75,32 @@ class ExamPaperController extends Controller
                 ];
             });
 
+        $availablePapers = ExamPaper::where('teacher_id', $teacher->id)
+            ->where('subject_id', '!=', $subject->id)
+            ->with(['subject' => fn ($q) => $q->withoutGlobalScopes()->with('grades')])
+            ->orderByDesc('updated_at')
+            ->get()
+            ->map(function (ExamPaper $paper) use ($subject) {
+                $isCompatible = $paper->exam_type !== 'practical' || (bool) $subject->practically;
+
+                return [
+                    'id' => $paper->id,
+                    'subject_id' => $paper->subject_id,
+                    'subject_name' => $paper->subject?->name ?? ($paper->subject_label ?? '—'),
+                    'grades' => $paper->subject?->grades?->pluck('class_name')->values()->all() ?? [],
+                    'exam_type' => $paper->exam_type,
+                    'language' => $paper->language,
+                    'title' => $paper->title,
+                    'stage_label' => $paper->stage_label,
+                    'total_marks' => (float) $paper->total_marks,
+                    'questions_count' => is_array($paper->questions) ? count($paper->questions) : 0,
+                    'status' => $paper->status,
+                    'updated_at' => $paper->updated_at?->format('Y-m-d'),
+                    'is_compatible' => $isCompatible,
+                ];
+            })
+            ->values();
+
         return Inertia::render('ExamPaper/Index', [
             'subject' => [
                 'id' => $subject->id,
@@ -88,6 +114,7 @@ class ExamPaperController extends Controller
                 ])->values(),
             ],
             'papers' => $papers,
+            'availablePapers' => $availablePapers,
             'teacher_name' => $teacher->user?->name ?? '',
         ]);
     }
@@ -222,6 +249,46 @@ class ExamPaperController extends Controller
         return redirect()
             ->route('teacher.subject.exam-papers.edit', ['subject' => $subject->id, 'examPaper' => $examPaper->id])
             ->with('success', 'گۆڕانکارییەکان بە سەرکەوتوویی پاشەکەوت کران.');
+    }
+
+    public function copyFromSubject(Request $request, Subject $subject): RedirectResponse
+    {
+        $teacher = $this->resolveTeacherAndVerifySubject($subject);
+        $subject->load(['grades', 'department']);
+
+        $validated = $request->validate([
+            'source_exam_paper_id' => ['required', 'integer', 'exists:exam_papers,id'],
+        ]);
+
+        $sourcePaper = ExamPaper::where('id', $validated['source_exam_paper_id'])
+            ->where('teacher_id', $teacher->id)
+            ->firstOrFail();
+
+        if ($sourcePaper->exam_type === 'practical' && ! (bool) $subject->practically) {
+            return back()->with('errors', 'ئەم وانەیە پڕاکتیکی نییە بۆیە ئەسیلەی پڕاکتیکی بۆ کۆپی ناکرێت.');
+        }
+
+        $firstGrade = $subject->grades->first();
+        $stageLabel = $firstGrade ? $firstGrade->class_name : '';
+        if ($subject->department?->name && $stageLabel !== '' && ! str_contains(mb_strtolower($stageLabel), mb_strtolower($subject->department->name))) {
+            $stageLabel = $stageLabel . ' - ' . $subject->department->name;
+        }
+
+        $copy = $sourcePaper->replicate();
+        $copy->subject_id = $subject->id;
+        $copy->teacher_id = $teacher->id;
+        $copy->department_id = $subject->department_id;
+        $copy->grade_id = $firstGrade?->id;
+        $copy->stage_label = $stageLabel ?: ($sourcePaper->stage_label ?? '');
+        $copy->subject_label = $subject->name;
+        $copy->examiner_name = $sourcePaper->examiner_name ?: ($teacher->user?->name ?? '');
+        $copy->title = $sourcePaper->title . ' (' . $subject->name . ')';
+        $copy->status = 'draft';
+        $copy->save();
+
+        return redirect()
+            ->route('teacher.subject.exam-papers.edit', ['subject' => $subject->id, 'examPaper' => $copy->id])
+            ->with('success', 'ئەسیلەکە بە سەرکەوتوویی بۆ ئەم وانەیە کۆپی کرا.');
     }
 
     public function duplicate(Subject $subject, ExamPaper $examPaper): RedirectResponse

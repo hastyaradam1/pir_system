@@ -461,16 +461,33 @@ class ExamPaperWordExportService
                 $subMarks = (float) ($sub['marks'] ?? 0);
                 $linesCount = max(0, min(15, (int) ($sub['answer_lines'] ?? 0)));
                 $numberedLines = (bool) ($sub['numbered_lines'] ?? false);
+                $rawSpacing = $sub['extra_spacing'] ?? 0;
+                $spacingLevel = is_numeric($rawSpacing)
+                    ? max(0, min(3, (int) $rawSpacing))
+                    : (! empty($rawSpacing) ? 1 : 0);
+
+                $subAfter = match ($spacingLevel) {
+                    1 => 260,
+                    2 => 520,
+                    3 => 860,
+                    default => 40,
+                };
+                $lineAfter = match ($spacingLevel) {
+                    1 => 240,
+                    2 => 440,
+                    3 => 700,
+                    default => 50,
+                };
 
                 $leftW = (int) round($contentW * 0.82);
                 $rightW = $contentW - $leftW;
 
                 $pSub = $this->pXmlBoldPrefix($letter . '\\ ', $text, [
-                    'font' => $font, 'size' => $baseSize, 'align' => $isRtlContent ? 'right' : 'left', 'rtl' => $isRtlContent, 'indent' => 160, 'after' => 40,
+                    'font' => $font, 'size' => $baseSize, 'align' => $isRtlContent ? 'right' : 'left', 'rtl' => $isRtlContent, 'indent' => 160, 'after' => $linesCount > 0 ? 60 : $subAfter,
                 ]);
                 $pSubMarks = $subMarks > 0
                     ? $this->pXml($this->marksLabel($subMarks, $lang), [
-                        'font' => $font, 'size' => $baseSize, 'bold' => true, 'align' => $isRtlContent ? 'left' : 'right', 'rtl' => $isRtlContent, 'after' => 40,
+                        'font' => $font, 'size' => $baseSize, 'bold' => true, 'align' => $isRtlContent ? 'left' : 'right', 'rtl' => $isRtlContent, 'after' => $linesCount > 0 ? 60 : $subAfter,
                     ])
                     : $this->pXml('', ['size' => 6]);
 
@@ -478,11 +495,9 @@ class ExamPaperWordExportService
 
                 for ($l = 1; $l <= $linesCount; $l++) {
                     $lStr = $this->localizeDigits((string) $l, $lang);
-                    $lineText = $numberedLines
-                        ? ($lStr . '- ..........................................................................................')
-                        : '...............................................................................................';
+                    $lineText = $numberedLines ? ($lStr . '-') : '';
                     $xml .= $this->pXml($lineText, [
-                        'font' => $font, 'size' => $baseSize, 'align' => $isRtlContent ? 'right' : 'left', 'rtl' => $isRtlContent, 'indent' => 380, 'after' => 50,
+                        'font' => $font, 'size' => $baseSize, 'align' => $isRtlContent ? 'right' : 'left', 'rtl' => $isRtlContent, 'indent' => 380, 'after' => $lineAfter,
                     ]);
                 }
             }
