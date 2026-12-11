@@ -11,8 +11,8 @@ class ExamPaperWordExportService
     // A4 Portrait in twips (1 mm = 56.692913 twips)
     private const A4_W = 11906;
     private const A4_H = 16838;
-    private const MARGIN_X = 510; // ~9 mm
-    private const MARGIN_Y = 460; // ~8 mm
+    private const MARGIN_X = 520; // 26 pt (~9.2 mm) — matches pgBorders left/right space="26"
+    private const MARGIN_Y = 460; // 23 pt (~8.1 mm) — matches pgBorders top/bottom space="23"
 
     /** @var array<int, array{relId: string, path: string, ext: string, contentType: string, zipPath: string}> */
     private array $images = [];
@@ -38,14 +38,13 @@ class ExamPaperWordExportService
         $headerXml = $this->buildHeaderBoxXml($paper, $contentW, $font, $baseSize, $isRtl, $isRtlContent);
         $scoreCircleRun = $this->scoreCircleVmlRun($this->formatNumber($paper->total_marks, $lang), $font, $baseSize, $isRtlContent, $lang);
 
-        // 2. Build Body Inner Content (Note + Questions + Footer)
-        $innerBody = '';
-
+        // 2. Build Body Inner Content (Note + Questions as individual non-splitting rows + Footer)
+        $noteXml = '';
         $note = trim((string) $paper->note);
         if ($note !== '') {
             $lang = $paper->language ?: 'en';
             $notePrefix = $lang === 'ku' ? 'تێبینی: ' : ($lang === 'ar' ? 'ملاحظة: ' : 'Note: ');
-            $innerBody .= $this->pXml($notePrefix . $note, [
+            $noteXml = $this->pXml($notePrefix . $note, [
                 'font' => $font,
                 'size' => max(9, $baseSize - 0.5),
                 'italic' => true,
@@ -58,22 +57,22 @@ class ExamPaperWordExportService
         }
 
         $questions = is_array($paper->questions) ? array_values($paper->questions) : [];
+        $questionRows = [];
         foreach ($questions as $idx => $q) {
-            if ($idx > 0) {
-                $innerBody .= $this->dashedDividerXml();
-            }
-            $innerBody .= $this->buildQuestionXml($q, $idx + 1, $innerW, $font, $baseSize, $isRtl, $paper->language, $idx === 0, $isRtlContent);
+            $qXml = ($idx === 0 ? $noteXml : '')
+                . $this->buildQuestionXml($q, $idx + 1, $innerW, $font, $baseSize, $isRtl, $paper->language, $idx === 0, $isRtlContent)
+                . $this->tinySpacerParagraphXml();
+            $questionRows[] = $qXml;
+        }
+        if (empty($questionRows)) {
+            $questionRows[] = $noteXml !== '' ? $noteXml : $this->tinySpacerParagraphXml();
         }
 
-        // Footer inside body frame (placed in dedicated bottom row of master frame table)
-        $footerXml = $this->dashedDividerXml();
-        $footerXml .= $this->buildFooterXml($paper, $innerW, $font, $baseSize, $isRtl, $isRtlContent);
-        $footerXml .= $this->tinySpacerParagraphXml();
+        // Footer inside body frame (table insideH draws the dashed divider automatically only when on the same page)
+        $footerXml = $this->buildFooterXml($paper, $innerW, $font, $baseSize, $isRtl, $isRtlContent)
+            . $this->tinySpacerParagraphXml();
 
-        // Trailing tiny paragraph required by OOXML whenever a cell ends with a nested table
-        $innerBody .= $this->tinySpacerParagraphXml();
-
-        $masterXml = $this->buildMasterFrameTable($headerXml, $scoreCircleRun, $innerBody, $footerXml, $contentW, $bodyPadX, $isRtl);
+        $masterXml = $this->buildMasterFrameTable($headerXml, $scoreCircleRun, $questionRows, $footerXml, $contentW, $bodyPadX, $isRtl);
         // OOXML body should end with a tiny paragraph after a table so Word never creates an extra blank page
         $masterXml .= $this->tinySpacerParagraphXml();
 
@@ -88,13 +87,23 @@ class ExamPaperWordExportService
             . '</w:pPr>' . $extraRunXml . '</w:p>';
     }
 
-    private function buildMasterFrameTable(string $headerInnerXml, string $scoreCircleRun, string $bodyInnerXml, string $footerInnerXml, int $contentW, int $bodyPadX, bool $isRtl): string
+    /**
+     * @param  array<int, string>  $questionRows
+     */
+    private function buildMasterFrameTable(string $headerInnerXml, string $scoreCircleRun, array $questionRows, string $footerInnerXml, int $contentW, int $bodyPadX, bool $isRtl): string
     {
+        // Outer full-page border is drawn by <w:pgBorders> so it always reaches the bottom of every page.
+        // Table-level insideH draws the dashed divider ONLY between rows on the same page.
         // OOXML child order matters: bidiVisual, tblW, tblBorders, tblLayout, tblCellMar
         $tblPr = '<w:tblPr>'
             . '<w:tblW w:w="' . $contentW . '" w:type="dxa"/>'
             . '<w:tblBorders>'
-            . '<w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>'
+            . '<w:top w:val="none"/>'
+            . '<w:left w:val="none"/>'
+            . '<w:bottom w:val="none"/>'
+            . '<w:right w:val="none"/>'
+            . '<w:insideH w:val="dashed" w:sz="6" w:space="0" w:color="000000"/>'
+            . '<w:insideV w:val="none"/>'
             . '</w:tblBorders>'
             . '<w:tblLayout w:type="fixed"/>'
             . '<w:tblCellMar>'
@@ -122,37 +131,30 @@ class ExamPaperWordExportService
             . $this->tinySpacerParagraphXml($scoreCircleRun)
             . '</w:tc>';
 
-        // Row 2: Questions body cell with thin 1pt (sz=8) black borders on left and right; connects cleanly to Row 1's thick bottom border
-        $row2Cell = '<w:tc><w:tcPr>'
-            . '<w:tcW w:w="' . $contentW . '" w:type="dxa"/>'
-            . '<w:tcBorders>'
-            . '<w:top w:val="single" w:sz="24" w:space="0" w:color="000000"/>'
-            . '<w:left w:val="single" w:sz="8" w:space="0" w:color="000000"/>'
-            . '<w:bottom w:val="none"/>'
-            . '<w:right w:val="single" w:sz="8" w:space="0" w:color="000000"/>'
-            . '</w:tcBorders>'
-            . '<w:tcMar>'
-            . '<w:top w:w="180" w:type="dxa"/><w:left w:w="' . $bodyPadX . '" w:type="dxa"/>'
-            . '<w:bottom w:w="60" w:type="dxa"/><w:right w:w="' . $bodyPadX . '" w:type="dxa"/>'
-            . '</w:tcMar>'
-            . '<w:vAlign w:val="top"/>'
-            . '</w:tcPr>'
-            . $bodyInnerXml
-            . '</w:tc>';
+        $rowsXml = '<w:tr><w:trPr><w:cantSplit/></w:trPr>' . $row1Cell . '</w:tr>';
 
-        $row2TrPr = '<w:trPr><w:trHeight w:val="11200" w:hRule="atLeast"/></w:trPr>';
+        // Question rows: each question in its own cantSplit row so title, word bank, items, and image stay together on one page
+        foreach ($questionRows as $idx => $qInnerXml) {
+            $padTop = $idx === 0 ? 180 : 100;
+            $qCell = '<w:tc><w:tcPr>'
+                . '<w:tcW w:w="' . $contentW . '" w:type="dxa"/>'
+                . '<w:tcMar>'
+                . '<w:top w:w="' . $padTop . '" w:type="dxa"/><w:left w:w="' . $bodyPadX . '" w:type="dxa"/>'
+                . '<w:bottom w:w="100" w:type="dxa"/><w:right w:w="' . $bodyPadX . '" w:type="dxa"/>'
+                . '</w:tcMar>'
+                . '<w:vAlign w:val="top"/>'
+                . '</w:tcPr>'
+                . $qInnerXml
+                . '</w:tc>';
 
-        // Row 3: Footer cell pinned to the bottom of the frame
-        $row3Cell = '<w:tc><w:tcPr>'
+            $rowsXml .= '<w:tr><w:trPr><w:cantSplit/></w:trPr>' . $qCell . '</w:tr>';
+        }
+
+        // Last Row: Footer cell
+        $footerCell = '<w:tc><w:tcPr>'
             . '<w:tcW w:w="' . $contentW . '" w:type="dxa"/>'
-            . '<w:tcBorders>'
-            . '<w:top w:val="none"/>'
-            . '<w:left w:val="single" w:sz="8" w:space="0" w:color="000000"/>'
-            . '<w:bottom w:val="single" w:sz="8" w:space="0" w:color="000000"/>'
-            . '<w:right w:val="single" w:sz="8" w:space="0" w:color="000000"/>'
-            . '</w:tcBorders>'
             . '<w:tcMar>'
-            . '<w:top w:w="40" w:type="dxa"/><w:left w:w="' . $bodyPadX . '" w:type="dxa"/>'
+            . '<w:top w:w="100" w:type="dxa"/><w:left w:w="' . $bodyPadX . '" w:type="dxa"/>'
             . '<w:bottom w:w="160" w:type="dxa"/><w:right w:w="' . $bodyPadX . '" w:type="dxa"/>'
             . '</w:tcMar>'
             . '<w:vAlign w:val="bottom"/>'
@@ -160,13 +162,9 @@ class ExamPaperWordExportService
             . $footerInnerXml
             . '</w:tc>';
 
-        $row3TrPr = '<w:trPr><w:cantSplit/></w:trPr>';
+        $rowsXml .= '<w:tr><w:trPr><w:cantSplit/></w:trPr>' . $footerCell . '</w:tr>';
 
-        return '<w:tbl>' . $tblPr . $grid
-            . '<w:tr>' . $row1Cell . '</w:tr>'
-            . '<w:tr>' . $row2TrPr . $row2Cell . '</w:tr>'
-            . '<w:tr>' . $row3TrPr . $row3Cell . '</w:tr>'
-            . '</w:tbl>';
+        return '<w:tbl>' . $tblPr . $grid . $rowsXml . '</w:tbl>';
     }
 
     private function buildHeaderBoxXml(ExamPaper $paper, int $outerW, string $font, int $baseSize, bool $isRtl, bool $isRtlContent = false): string
@@ -312,8 +310,8 @@ class ExamPaperWordExportService
     private function scoreCircleVmlRun(string $totalMarksStr, string $font, int $baseSize, bool $isRtl, string $lang = 'en'): string
     {
         $halfPts = (int) round(($baseSize + 0.5) * 2);
-        // Master Row 1 inner text column is 10626 twips (~531.3pt); circle is 58pt wide.
-        $horizPos = $isRtl ? 'margin-left:1pt;' : 'margin-left:472pt;';
+        // Master Row 1 inner text column is 10606 twips (~530.3pt); circle is 58pt wide.
+        $horizPos = $isRtl ? 'margin-left:1pt;' : 'margin-left:471pt;';
 
         return '<w:r><w:pict>'
             . '<v:oval id="ScoreCircle" style="position:absolute;' . $horizPos . 'margin-top:-24pt;width:58pt;height:58pt;z-index:251659264;visibility:visible;mso-position-horizontal-relative:column;mso-position-vertical-relative:line" filled="f" strokecolor="#000000" strokeweight="1pt">'
@@ -1120,9 +1118,17 @@ class ExamPaperWordExportService
             . '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>'
             . '</w:settings>';
 
+        $pgBorders = '<w:pgBorders w:zOrder="back" w:display="allPages" w:offsetFrom="page">'
+            . '<w:top w:val="single" w:sz="8" w:space="23" w:color="000000"/>'
+            . '<w:left w:val="single" w:sz="8" w:space="26" w:color="000000"/>'
+            . '<w:bottom w:val="single" w:sz="8" w:space="23" w:color="000000"/>'
+            . '<w:right w:val="single" w:sz="8" w:space="26" w:color="000000"/>'
+            . '</w:pgBorders>';
+
         $sectPr = '<w:sectPr>'
             . '<w:pgSz w:w="' . self::A4_W . '" w:h="' . self::A4_H . '"/>'
             . '<w:pgMar w:top="' . self::MARGIN_Y . '" w:right="' . self::MARGIN_X . '" w:bottom="' . self::MARGIN_Y . '" w:left="' . self::MARGIN_X . '" w:header="200" w:footer="200" w:gutter="0"/>'
+            . $pgBorders
             . ($isRtl ? '<w:bidi/>' : '')
             . '</w:sectPr>';
 

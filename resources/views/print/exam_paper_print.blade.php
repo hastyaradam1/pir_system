@@ -204,7 +204,7 @@
         .exam-frame {
             display: flex;
             flex-direction: column;
-            min-height: 280mm;
+            min-height: 277mm;
             position: relative;
         }
 
@@ -660,12 +660,39 @@
             margin-bottom: 3px;
         }
 
+        .print-page-border {
+            display: none;
+        }
+
+        .print-flow-table,
+        .print-flow-table > tbody,
+        .print-flow-table > tbody > tr,
+        .print-flow-table > tbody > tr > td {
+            display: contents;
+        }
+
+        .print-spacer-head,
+        .print-spacer-foot {
+            display: none;
+        }
+
         @media print {
             body {
                 background: #ffffff;
             }
             .print-toolbar {
                 display: none !important;
+            }
+            .print-page-border {
+                display: block;
+                position: fixed;
+                top: 0;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                border: 1.2px solid #000000;
+                pointer-events: none;
+                z-index: 999;
             }
             .paper-sheet {
                 width: 100%;
@@ -675,7 +702,54 @@
                 box-shadow: none;
             }
             .exam-frame {
-                min-height: 277mm;
+                display: block;
+                min-height: auto;
+            }
+            .exam-body-box {
+                display: block;
+                border: none;
+                padding: 8px 14px 6px;
+                overflow: visible;
+            }
+            .print-flow-table {
+                display: table;
+                width: 100%;
+                border-collapse: collapse;
+                table-layout: fixed;
+            }
+            .print-flow-table > tbody {
+                display: table-row-group;
+            }
+            .print-flow-table > tbody > tr {
+                display: table-row;
+            }
+            .print-flow-table > tbody > tr > td {
+                display: table-cell;
+                padding: 0;
+                vertical-align: top;
+            }
+            .print-spacer-head {
+                display: table-header-group;
+            }
+            .print-spacer-foot {
+                display: table-footer-group;
+            }
+            .print-page-spacer-top {
+                height: 10px;
+            }
+            .print-page-spacer-bottom {
+                height: 12px;
+            }
+            .exam-questions-wrap {
+                display: block;
+            }
+            .exam-footer {
+                margin-top: 16px;
+                break-inside: avoid;
+                page-break-inside: avoid;
+            }
+            .question-divider.hide-print-divider {
+                display: none !important;
             }
         }
     </style>
@@ -687,11 +761,13 @@
             <span>{{ $paper->subject_label ?: $subject->name }} — {{ $titleText }}</span>
         </div>
         <div class="toolbar-actions">
-            <button type="button" class="tb-btn tb-btn-print" onclick="window.print()">🖨️ چاپکردن / PDF</button>
+            <button type="button" class="tb-btn tb-btn-print" onclick="updatePrintDividers(); window.print();">🖨️ چاپکردن / PDF</button>
             <a href="{{ route('teacher.subject.exam-papers.word', ['subject' => $subject->id, 'examPaper' => $paper->id]) }}" class="tb-btn tb-btn-word">📘 داگرتنی Word</a>
             <a href="{{ route('teacher.subject.exam-papers.edit', ['subject' => $subject->id, 'examPaper' => $paper->id]) }}" class="tb-btn tb-btn-back">↩ گەڕانەوە بۆ دەستکاری</a>
         </div>
     </div>
+
+    <div class="print-page-border" aria-hidden="true"></div>
 
     <div class="paper-sheet">
         <div class="exam-frame">
@@ -736,6 +812,13 @@
 
             {{-- Thin-Bordered Body Frame --}}
             <div class="exam-body-box">
+                <table class="print-flow-table">
+                    <thead class="print-spacer-head">
+                        <tr><td><div class="print-page-spacer-top"></div></td></tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>
                 <div class="exam-questions-wrap">
                     @if(trim((string) $paper->note) !== '')
                         <div class="exam-note">
@@ -744,10 +827,6 @@
                     @endif
 
                     @foreach($questions as $qIdx => $q)
-                        @if($qIdx > 0)
-                            <hr class="question-divider" />
-                        @endif
-
                         @php
                             $qType = $q['type'] ?? 'essay';
                             $qMarks = (float) ($q['marks'] ?? 0);
@@ -757,7 +836,12 @@
                             $imgMaxH = (int) round(($imgScale / 100) * 320);
                         @endphp
 
-                        <div class="question-block">
+                        @if($qIdx > 0)
+                            <div class="question-block">
+                                <hr class="question-divider" />
+                        @else
+                            <div class="question-block">
+                        @endif
                             <div class="q-header {{ $qIdx === 0 ? 'first-q' : '' }}">
                                 <div class="q-title">{{ $labels['qPrefix'] }}{{ $locNum($qIdx + 1) }}\ {!! $fmtMath($q['title'] ?? '') !!}</div>
                                 @if($qMarks > 0)
@@ -961,8 +1045,73 @@
                         </div>
                     </div>
                 </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                    <tfoot class="print-spacer-foot">
+                        <tr><td><div class="print-page-spacer-bottom"></div></td></tr>
+                    </tfoot>
+                </table>
             </div>
         </div>
     </div>
+    <script>
+        function updatePrintDividers() {
+            const probe = document.createElement('div');
+            probe.style.cssText = 'position:absolute;visibility:hidden;width:100mm;height:0;padding:0;margin:0;border:0;';
+            document.body.appendChild(probe);
+            const pxPerMm = probe.getBoundingClientRect().width / 100;
+            document.body.removeChild(probe);
+
+            if (!pxPerMm || pxPerMm <= 0) return;
+
+            // A4 height (297mm) minus @page top+bottom margins (8mm * 2 = 16mm)
+            const pageHeight = 281 * pxPerMm;
+            const headerEl = document.querySelector('.exam-header-box');
+            const noteEl = document.querySelector('.exam-note');
+            const blocks = Array.from(document.querySelectorAll('.exam-questions-wrap > .question-block'));
+            const footerEl = document.querySelector('.exam-footer');
+
+            document.querySelectorAll('.question-divider.hide-print-divider').forEach((hr) => {
+                hr.classList.remove('hide-print-divider');
+            });
+
+            const headerH = headerEl ? headerEl.getBoundingClientRect().height : 0;
+            const noteH = noteEl ? (noteEl.getBoundingClientRect().height + 8) : 0;
+            const bodyPadTop = 8;
+            const spacerTop = 10;
+            const spacerBottom = 12;
+            const safety = 4;
+
+            let available = pageHeight - headerH - bodyPadTop - spacerTop - spacerBottom - safety;
+            const nextPageAvailable = pageHeight - spacerTop - spacerBottom - safety;
+            let used = noteH;
+
+            blocks.forEach((block, idx) => {
+                const hr = block.querySelector(':scope > .question-divider');
+                const blockH = block.getBoundingClientRect().height;
+                const hrH = hr ? (hr.getBoundingClientRect().height + 24) : 0;
+
+                if (idx > 0 && used + blockH > available) {
+                    if (hr) hr.classList.add('hide-print-divider');
+                    available = nextPageAvailable;
+                    used = Math.max(0, blockH - hrH);
+                } else {
+                    used += blockH;
+                }
+            });
+
+            if (footerEl) {
+                const footerHr = footerEl.querySelector(':scope > .question-divider');
+                const footerH = footerEl.getBoundingClientRect().height + 16;
+                if (used + footerH > available && footerHr) {
+                    footerHr.classList.add('hide-print-divider');
+                }
+            }
+        }
+
+        window.addEventListener('load', updatePrintDividers);
+        window.addEventListener('beforeprint', updatePrintDividers);
+    </script>
 </body>
 </html>
