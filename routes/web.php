@@ -25,6 +25,7 @@ use App\Http\Controllers\MarkController;
 use App\Http\Controllers\RoleAssign;
 use App\Http\Controllers\RolePermissionController;
 use App\Http\Controllers\Student\StudentsController;
+use App\Http\Controllers\StudentBadgeController;
 use App\Http\Controllers\StudentController;
 use App\Http\Controllers\StudentFeePaymentController;
 use App\Http\Controllers\StudentFeesController;
@@ -312,6 +313,10 @@ Route::group(['middleware' => ['auth', 'role:Admin|SuperAdmin']], function () {
         ->name('student.big.destroy');
 
     Route::get('/students/search', [StudentController::class, 'search'])->name('students.search');
+    Route::get('/student-badges', [StudentBadgeController::class, 'index'])->name('admin.student-badges.index');
+    Route::get('/student-badges/print', [StudentBadgeController::class, 'print'])->name('admin.student-badges.print');
+    Route::post('/student-badges/{student}/update-info', [StudentBadgeController::class, 'updateInfo'])->name('admin.student-badges.update-info');
+    Route::delete('/student-badges/{student}/photo', [StudentBadgeController::class, 'deletePhoto'])->name('admin.student-badges.delete-photo');
 
     Route::get('/student/export/download', [StudentController::class, 'export'])->name('student.export');
     Route::get('/student_transfer', [StudentController::class, 'transfer'])->name('student.transfer');

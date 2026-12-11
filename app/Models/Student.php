@@ -23,6 +23,8 @@ class Student extends Model
         'serial_number',
         'phone_number',
         'gender',
+        'blood_group',
+        'badge_photo',
         'group',
         'show_result_at',
         'allow_show_result',

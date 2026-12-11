@@ -40,6 +40,7 @@ const adminGroups = [
       { name: 'مامۆستاکان', icon: '👨‍🏫', route: 'teacher.index' },
       { name: 'فایلەکان', icon: '📁', route: 'admin.teacher-uploads.index' },
       { name: 'خوێندکارەکان', icon: '🎓', route: 'student.index' },
+      { name: 'باجی قۆناغی ١', icon: '🪪', route: 'admin.student-badges.index' },
       { name: 'هەڵبژاردنی قۆناغ', icon: '🎓', route: 'admin.future-stage-choices.index' },
       { name: 'ئەستۆپاکی', icon: '⚙️', route: 'student.status' }
     ]
@@ -90,6 +91,7 @@ const superadminGroups = [
       { name: 'فایلەکان', icon: '📁', route: 'admin.teacher-uploads.index' },
       { name: 'نەنێردراوەکان', icon: '⚠️', route: 'admin.teacher-uploads.missing' },
       { name: 'خوێندکارەکان', icon: '🎓', route: 'student.index' },
+      { name: 'باجی قۆناغی ١', icon: '🪪', route: 'admin.student-badges.index' },
       { name: 'هەڵبژاردنی قۆناغ', icon: '🎓', route: 'admin.future-stage-choices.index' },
       { name: 'ئەستۆپاکی', icon: '⚙️', route: 'student.status' }
     ]

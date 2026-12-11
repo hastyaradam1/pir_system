@@ -1,0 +1,342 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Department;
+use App\Models\Grade;
+use App\Models\Student;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+
+class StudentBadgeController extends Controller
+{
+    public const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+    /**
+     * Display the student badge studio focused on Stage 1 (قۆناغی یەکەم).
+     */
+    public function index(Request $request)
+    {
+        $selectedDepartmentId = Student::getSelectedDepartmentId();
+
+        $stageOneGradeIds = Grade::withoutGlobalScopes()
+            ->where(function ($q) {
+                $q->where('class_numeric', 1)
+                    ->orWhere('class_name', 'like', '%یەکەم%')
+                    ->orWhere('class_name', 'like', '%١%')
+                    ->orWhere('class_name', 'like', '%1%');
+            })
+            ->when($selectedDepartmentId, function ($q) use ($selectedDepartmentId) {
+                $q->where('department_id', $selectedDepartmentId);
+            })
+            ->pluck('id')
+            ->all();
+
+        $stageOneGrades = Grade::withoutGlobalScopes()
+            ->whereIn('id', $stageOneGradeIds)
+            ->orderBy('id')
+            ->get(['id', 'class_name', 'class_numeric', 'department_id']);
+
+        $allGrades = Grade::withoutGlobalScopes()
+            ->when($selectedDepartmentId, function ($q) use ($selectedDepartmentId) {
+                $q->where('department_id', $selectedDepartmentId);
+            })
+            ->orderBy('class_numeric')
+            ->orderBy('id')
+            ->get(['id', 'class_name', 'class_numeric', 'department_id']);
+
+        $selectedGradeId = $request->integer('class_id') ?: ($stageOneGrades->first()?->id ?? null);
+        $group = $request->string('group')->toString();
+        $search = trim($request->string('search')->toString());
+        $stageScope = $request->string('stage_scope')->toString() ?: 'stage_one';
+
+        $studentsQuery = Student::with([
+            'class' => fn ($q) => $q->withoutGlobalScopes(),
+            'department' => fn ($q) => $q->withoutGlobalScopes(),
+        ]);
+
+        if ($stageScope === 'stage_one') {
+            if (!empty($stageOneGradeIds)) {
+                $studentsQuery->whereIn('class_id', $stageOneGradeIds);
+            } else {
+                $studentsQuery->whereRaw('1 = 0');
+            }
+        } elseif ($selectedGradeId) {
+            $studentsQuery->where('class_id', $selectedGradeId);
+        }
+
+        if ($stageScope === 'stage_one' && $selectedGradeId && in_array($selectedGradeId, $stageOneGradeIds, true)) {
+            $studentsQuery->where('class_id', $selectedGradeId);
+        }
+
+        if ($group !== '' && in_array($group, ['A', 'B', 'C', 'D'], true)) {
+            $studentsQuery->where('group', $group);
+        }
+
+        if ($search !== '') {
+            $studentsQuery->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                    ->orWhere('serial_number', 'like', "%{$search}%")
+                    ->orWhere('zh_tomar', 'like', "%{$search}%");
+            });
+        }
+
+        $students = $studentsQuery
+            ->orderBy('group')
+            ->orderBy('sort_name')
+            ->orderBy('name')
+            ->get([
+                'id',
+                'name',
+                'class_id',
+                'department_id',
+                'zh_tomar',
+                'serial_number',
+                'phone_number',
+                'gender',
+                'blood_group',
+                'badge_photo',
+                'group',
+            ])
+            ->map(function (Student $student) {
+                return [
+                    'id' => $student->id,
+                    'name' => $student->name,
+                    'class_id' => $student->class_id,
+                    'department_id' => $student->department_id,
+                    'zh_tomar' => $student->zh_tomar,
+                    'serial_number' => $student->serial_number,
+                    'phone_number' => $student->phone_number,
+                    'gender' => $student->gender,
+                    'blood_group' => $student->blood_group,
+                    'badge_photo' => $student->badge_photo,
+                    'badge_photo_url' => $student->badge_photo ? asset($student->badge_photo) : null,
+                    'group' => $student->group,
+                    'class' => $student->class ? [
+                        'id' => $student->class->id,
+                        'class_name' => $student->class->class_name,
+                    ] : null,
+                    'department' => $student->department ? [
+                        'id' => $student->department->id,
+                        'name' => $student->department->name,
+                    ] : null,
+                ];
+            })
+            ->values();
+
+        $departments = Department::where('is_active', true)->orderBy('id')->get(['id', 'name', 'slug']);
+
+        return Inertia::render('Student/Badges', [
+            'students' => $students,
+            'stageOneGrades' => $stageOneGrades,
+            'allGrades' => $allGrades,
+            'departments' => $departments,
+            'bloodGroups' => self::BLOOD_GROUPS,
+            'selectedDepartmentId' => $selectedDepartmentId,
+            'defaults' => [
+                'institute_name' => 'پەیمانگەی ڕانیەی ناحکومی',
+                'academic_year' => '٢٠٢٦ - ٢٠٢٧',
+                'expiry_date' => '٢٠٢٧/١٠/٠١',
+                'brand_code' => 'PIR',
+                'brand_subtext' => 'PRIVATE INSTITUTE OF RANYA',
+            ],
+            'filters' => [
+                'class_id' => $selectedGradeId,
+                'group' => $group,
+                'search' => $search,
+                'stage_scope' => $stageScope,
+            ],
+        ]);
+    }
+
+    /**
+     * Save blood group and/or upload a badge photo for a student.
+     */
+    public function updateInfo(Request $request, Student $student)
+    {
+        $validated = $request->validate([
+            'blood_group' => ['nullable', 'string', 'in:' . implode(',', self::BLOOD_GROUPS)],
+            'photo' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp', 'max:4096'],
+        ], [
+            'blood_group.in' => 'گروپی خوێن نادروستە.',
+            'photo.image' => 'فایلەکە دەبێت وێنە بێت.',
+            'photo.mimes' => 'تەنها وێنەی جۆری JPG, PNG, WEBP قبوڵ دەکرێت.',
+            'photo.max' => 'قەبارەی وێنە نابێت لە ٤ مێگابایت زیاتر بێت.',
+        ]);
+
+        $updates = [];
+
+        if ($request->has('blood_group')) {
+            $updates['blood_group'] = $validated['blood_group'] ?: null;
+        }
+
+        if ($request->hasFile('photo')) {
+            $dir = 'uploads/student_badges';
+            $absDir = public_path($dir);
+            if (!File::isDirectory($absDir)) {
+                File::makeDirectory($absDir, 0755, true);
+            }
+
+            if ($student->badge_photo && File::exists(public_path($student->badge_photo))) {
+                File::delete(public_path($student->badge_photo));
+            }
+
+            $file = $request->file('photo');
+            $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
+            $filename = 'student_' . $student->id . '_' . Str::random(10) . '.' . $ext;
+            $file->move($absDir, $filename);
+
+            $updates['badge_photo'] = $dir . '/' . $filename;
+        }
+
+        if (!empty($updates)) {
+            Student::withoutGlobalScopes()
+                ->where('id', $student->id)
+                ->update($updates);
+            $student->refresh();
+        }
+
+        return response()->json([
+            'ok' => true,
+            'blood_group' => $student->blood_group,
+            'badge_photo' => $student->badge_photo,
+            'badge_photo_url' => $student->badge_photo ? asset($student->badge_photo) : null,
+        ]);
+    }
+
+    /**
+     * Remove a student's badge photo cleanly from disk and DB.
+     */
+    public function deletePhoto(Student $student)
+    {
+        if ($student->badge_photo && File::exists(public_path($student->badge_photo))) {
+            File::delete(public_path($student->badge_photo));
+        }
+
+        Student::withoutGlobalScopes()
+            ->where('id', $student->id)
+            ->update(['badge_photo' => null]);
+
+        return response()->json([
+            'ok' => true,
+            'badge_photo' => null,
+            'badge_photo_url' => null,
+        ]);
+    }
+
+    /**
+     * Render a dedicated print-ready A4 sheet matching the exact vertical ID badge design.
+     */
+    public function print(Request $request)
+    {
+        $selectedDepartmentId = Student::getSelectedDepartmentId();
+        $ids = collect(explode(',', (string) $request->query('ids', '')))
+            ->map(fn ($v) => (int) trim($v))
+            ->filter(fn ($v) => $v > 0)
+            ->unique()
+            ->values();
+
+        $stageOneGradeIds = Grade::withoutGlobalScopes()
+            ->where(function ($q) {
+                $q->where('class_numeric', 1)
+                    ->orWhere('class_name', 'like', '%یەکەم%')
+                    ->orWhere('class_name', 'like', '%١%')
+                    ->orWhere('class_name', 'like', '%1%');
+            })
+            ->when($selectedDepartmentId, function ($q) use ($selectedDepartmentId) {
+                $q->where('department_id', $selectedDepartmentId);
+            })
+            ->pluck('id')
+            ->all();
+
+        $query = Student::with([
+            'class' => fn ($q) => $q->withoutGlobalScopes(),
+            'department' => fn ($q) => $q->withoutGlobalScopes(),
+        ]);
+
+        if ($ids->isNotEmpty()) {
+            $query->whereIn('id', $ids->all());
+        } else {
+            $classId = $request->integer('class_id');
+            $group = $request->string('group')->toString();
+            $search = trim($request->string('search')->toString());
+            $stageScope = $request->string('stage_scope')->toString() ?: 'stage_one';
+
+            if ($stageScope === 'stage_one') {
+                if (!empty($stageOneGradeIds)) {
+                    $query->whereIn('class_id', $stageOneGradeIds);
+                } else {
+                    $query->whereRaw('1 = 0');
+                }
+            } elseif ($classId) {
+                $query->where('class_id', $classId);
+            }
+
+            if ($stageScope === 'stage_one' && $classId && in_array($classId, $stageOneGradeIds, true)) {
+                $query->where('class_id', $classId);
+            }
+
+            if ($group !== '' && in_array($group, ['A', 'B', 'C', 'D'], true)) {
+                $query->where('group', $group);
+            }
+
+            if ($search !== '') {
+                $query->where(function ($q) use ($search) {
+                    $q->where('name', 'like', "%{$search}%")
+                        ->orWhere('serial_number', 'like', "%{$search}%")
+                        ->orWhere('zh_tomar', 'like', "%{$search}%");
+                });
+            }
+        }
+
+        $students = $query
+            ->orderBy('group')
+            ->orderBy('sort_name')
+            ->orderBy('name')
+            ->get([
+                'id',
+                'name',
+                'class_id',
+                'department_id',
+                'zh_tomar',
+                'serial_number',
+                'phone_number',
+                'gender',
+                'blood_group',
+                'badge_photo',
+                'group',
+            ]);
+
+        if ($ids->isNotEmpty()) {
+            $orderMap = $ids->flip();
+            $students = $students->sortBy(fn (Student $s) => $orderMap->get($s->id, 999999))->values();
+        }
+
+        $cardSize = in_array($request->query('card_size'), ['cr80', 'medium', 'large'], true)
+            ? $request->query('card_size')
+            : 'cr80';
+
+        $theme = in_array($request->query('theme'), ['navy', 'emerald', 'royal', 'crimson'], true)
+            ? $request->query('theme')
+            : 'navy';
+
+        $options = [
+            'institute_name' => trim((string) $request->query('institute_name', 'پەیمانگەی ڕانیەی ناحکومی')) ?: 'پەیمانگەی ڕانیەی ناحکومی',
+            'academic_year' => trim((string) $request->query('academic_year', '٢٠٢٦ - ٢٠٢٧')) ?: '٢٠٢٦ - ٢٠٢٧',
+            'expiry_date' => trim((string) $request->query('expiry_date', '٢٠٢٧/١٠/٠١')) ?: '٢٠٢٧/١٠/٠١',
+            'brand_code' => trim((string) $request->query('brand_code', 'PIR')) ?: 'PIR',
+            'brand_subtext' => trim((string) $request->query('brand_subtext', 'PRIVATE INSTITUTE OF RANYA')),
+            'theme' => $theme,
+            'card_size' => $cardSize,
+            'show_logos' => filter_var($request->query('show_logos', '1'), FILTER_VALIDATE_BOOLEAN),
+            'show_cut_marks' => filter_var($request->query('show_cut_marks', '1'), FILTER_VALIDATE_BOOLEAN),
+        ];
+
+        return view('print.student_badges_print', [
+            'students' => $students,
+            'options' => $options,
+        ]);
+    }
+}
