@@ -24,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
             AddLinkHeadersForPreloadedAssets::class,
             \App\Http\Middleware\CheckStudentLoginEnabled::class,
             \App\Http\Middleware\CheckTeacherLoginEnabled::class,
+            \App\Http\Middleware\EnsureStudentBadgeInfoCompleted::class,
         ]);
 
         $middleware->alias([
@@ -32,6 +33,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'role_or_permission' => \Spatie\Permission\Middleware\RoleOrPermissionMiddleware::class,
             'check_student_login' => \App\Http\Middleware\CheckStudentLoginEnabled::class,
             'check_teacher_login' => \App\Http\Middleware\CheckTeacherLoginEnabled::class,
+            'ensure_student_badge_info' => \App\Http\Middleware\EnsureStudentBadgeInfoCompleted::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

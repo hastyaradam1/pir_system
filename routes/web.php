@@ -26,6 +26,7 @@ use App\Http\Controllers\RoleAssign;
 use App\Http\Controllers\RolePermissionController;
 use App\Http\Controllers\Student\StudentsController;
 use App\Http\Controllers\StudentBadgeController;
+use App\Http\Controllers\StudentBadgeSetupController;
 use App\Http\Controllers\StudentController;
 use App\Http\Controllers\StudentFeePaymentController;
 use App\Http\Controllers\StudentFeesController;
@@ -500,6 +501,10 @@ Route::group(['middleware' => ['auth', 'role:Teacher']], function () {
 
 // Student pages
 Route::middleware(['auth', 'role:Student', 'throttle:student-pages'])->group(function () {
+    Route::get('/student/badge/setup', [StudentBadgeSetupController::class, 'show'])
+        ->name('student.badge-setup.show');
+    Route::post('/student/badge/setup', [StudentBadgeSetupController::class, 'store'])
+        ->name('student.badge-setup.store');
 
     Route::get('/student/subjects/attendance', [StudentsController::class, 'subjects'])
         ->name('student.subjects');
