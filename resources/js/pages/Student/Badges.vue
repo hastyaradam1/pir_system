@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { Head, router } from '@inertiajs/vue3'
 import { route } from 'ziggy-js'
 import axios from 'axios'
 import { toPng } from 'html-to-image'
+import JSZip from 'jszip'
 import Layout from '@/layouts/AppLayout.vue'
 
 interface GradeItem {
@@ -87,6 +88,8 @@ const statusMessage = ref<string>('')
 const errorMessage = ref<string>('')
 const badgePreviewRef = ref<HTMLElement | null>(null)
 const isExportingPng = ref<boolean>(false)
+const isExportingBulk = ref<boolean>(false)
+const bulkExportProgress = ref<{ current: number; total: number }>({ current: 0, total: 0 })
 
 const selectedRequiredStageIds = ref<number[]>(
   (props.requiredStageIds ?? []).map((id) => Number(id)).filter((id) => id > 0),
@@ -307,8 +310,46 @@ async function removePhoto(student: StudentBadgeItem) {
   }
 }
 
+async function waitForBadgeRender(el: HTMLElement): Promise<void> {
+  await nextTick()
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  const images = Array.from(el.querySelectorAll('img'))
+  await Promise.all(
+    images.map((img) => {
+      if (img.complete && img.naturalWidth > 0) return Promise.resolve()
+      return new Promise<void>((resolve) => {
+        const done = () => {
+          img.removeEventListener('load', done)
+          img.removeEventListener('error', done)
+          resolve()
+        }
+        img.addEventListener('load', done, { once: true })
+        img.addEventListener('error', done, { once: true })
+        window.setTimeout(done, 4000)
+      })
+    }),
+  )
+}
+
+function buildBadgeFilename(student: StudentBadgeItem, usedNames: Set<string>): string {
+  const idPart = (student.serial_number || String(student.id)).toString().trim()
+  const cleanName = (student.name || '')
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '')
+    .replace(/\s+/g, '_')
+  const base = cleanName ? `${idPart}-${cleanName}` : `badge-${idPart}`
+  let candidate = `${base}.png`
+  let counter = 2
+  while (usedNames.has(candidate)) {
+    candidate = `${base}-${counter}.png`
+    counter++
+  }
+  usedNames.add(candidate)
+  return candidate
+}
+
 async function downloadPreviewPng() {
-  if (!badgePreviewRef.value || !activePreviewStudent.value) return
+  if (!badgePreviewRef.value || !activePreviewStudent.value || isExportingBulk.value) return
   isExportingPng.value = true
   try {
     const dataUrl = await toPng(badgePreviewRef.value, {
@@ -324,6 +365,57 @@ async function downloadPreviewPng() {
     flashError('هەڵە لە هەناردەکردنی وێنەی باج.')
   } finally {
     isExportingPng.value = false
+  }
+}
+
+async function downloadAllBadgesZip() {
+  const targets = selectedStudents.value
+  if (targets.length === 0 || isExportingBulk.value || isExportingPng.value) return
+
+  const previousPreviewId = activePreviewId.value
+  isExportingBulk.value = true
+  bulkExportProgress.value = { current: 0, total: targets.length }
+
+  try {
+    const zip = new JSZip()
+    const usedNames = new Set<string>()
+
+    for (let i = 0; i < targets.length; i++) {
+      const student = targets[i]
+      activePreviewId.value = student.id
+      await nextTick()
+
+      if (!badgePreviewRef.value) continue
+      await waitForBadgeRender(badgePreviewRef.value)
+
+      const dataUrl = await toPng(badgePreviewRef.value, {
+        cacheBust: true,
+        pixelRatio: 4,
+        backgroundColor: '#ffffff',
+      })
+      const base64Data = dataUrl.split(',')[1]
+      if (base64Data) {
+        zip.file(buildBadgeFilename(student, usedNames), base64Data, { base64: true })
+      }
+
+      bulkExportProgress.value = { current: i + 1, total: targets.length }
+    }
+
+    const blob = await zip.generateAsync({ type: 'blob' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `student-badges-${targets.length}.zip`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch {
+    flashError('هەڵە لە هەناردەکردنی کۆمەڵە وێنەی باجەکان.')
+  } finally {
+    activePreviewId.value = previousPreviewId
+    isExportingBulk.value = false
+    bulkExportProgress.value = { current: 0, total: 0 }
   }
 }
 
@@ -368,8 +460,22 @@ function openPrintSheet() {
         <div class="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
+            @click="downloadAllBadgesZip"
+            :disabled="selectedStudents.length === 0 || isExportingBulk || isExportingPng"
+            class="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold text-sm shadow transition cursor-pointer"
+          >
+            <span v-if="isExportingBulk">
+              داگرتنی وێنەکان... ({{ bulkExportProgress.current }} / {{ bulkExportProgress.total }})
+            </span>
+            <span v-else>
+              داگرتنی هەموو باجەکان (ZIP) ({{ selectedStudents.length }})
+            </span>
+          </button>
+
+          <button
+            type="button"
             @click="openPrintSheet"
-            :disabled="selectedStudents.length === 0"
+            :disabled="selectedStudents.length === 0 || isExportingBulk"
             class="px-5 py-2.5 rounded-xl bg-[#0f2a4a] hover:bg-[#091c33] disabled:opacity-50 text-white font-semibold text-sm shadow transition cursor-pointer"
           >
             پرێنتکردنی باجەکان ({{ selectedStudents.length }})
@@ -754,8 +860,8 @@ function openPrintSheet() {
                 v-if="activePreviewStudent"
                 type="button"
                 @click="downloadPreviewPng"
-                :disabled="isExportingPng"
-                class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer transition"
+                :disabled="isExportingPng || isExportingBulk"
+                class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 text-xs font-semibold cursor-pointer transition"
               >
                 {{ isExportingPng ? 'چاوەڕوان بە...' : 'داگرتنی PNG' }}
               </button>
@@ -804,14 +910,19 @@ function openPrintSheet() {
                     <div class="flex items-center justify-between gap-2 mb-2">
                         <img
                           v-if="showLogos"
-                          src="/images/logo/images.png"
-                          alt="لۆگۆی پەیمانگە"
-                          class="w-9 h-9 object-contain bg-white rounded-full p-0.5 shrink-0"
+                          src="/images/logo/wazarat_logo.png"
+                          alt="لۆگۆی وەزارەت"
+                          class="w-9 h-9 object-contain bg-white rounded-md p-0.5 shrink-0"
                         />
                         <div class="flex-1 text-center text-[13px] font-bold leading-snug">
                           {{ instituteName }}
                         </div>
-                        <div v-if="showLogos" class="w-9 h-9 shrink-0"></div>
+                        <img
+                          v-if="showLogos"
+                          src="/images/logo/images.png"
+                          alt="لۆگۆی پەیمانگە"
+                          class="w-9 h-9 object-contain bg-white rounded-full p-0.5 shrink-0"
+                        />
                     </div>
 
                     <div

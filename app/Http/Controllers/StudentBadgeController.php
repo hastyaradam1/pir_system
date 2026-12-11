@@ -7,8 +7,10 @@ use App\Models\Grade;
 use App\Models\Setting;
 use App\Models\Student;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class StudentBadgeController extends Controller
@@ -215,22 +217,7 @@ class StudentBadgeController extends Controller
         }
 
         if ($request->hasFile('photo')) {
-            $dir = 'uploads/student_badges';
-            $absDir = public_path($dir);
-            if (!File::isDirectory($absDir)) {
-                File::makeDirectory($absDir, 0755, true);
-            }
-
-            if ($student->badge_photo && File::exists(public_path($student->badge_photo))) {
-                File::delete(public_path($student->badge_photo));
-            }
-
-            $file = $request->file('photo');
-            $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
-            $filename = 'student_' . $student->id . '_' . Str::random(10) . '.' . $ext;
-            $file->move($absDir, $filename);
-
-            $updates['badge_photo'] = $dir . '/' . $filename;
+            $updates['badge_photo'] = self::storeBadgePhotoAsWebp($request->file('photo'), $student);
         }
 
         if (!empty($updates)) {
@@ -246,6 +233,103 @@ class StudentBadgeController extends Controller
             'badge_photo' => $student->badge_photo,
             'badge_photo_url' => $student->badge_photo ? asset($student->badge_photo) : null,
         ]);
+    }
+
+    /**
+     * Always convert and store a student badge photo as a compact WebP file.
+     *
+     * @throws ValidationException
+     */
+    public static function storeBadgePhotoAsWebp(UploadedFile $file, Student $student): string
+    {
+        $dir = 'uploads/student_badges';
+        $absDir = public_path($dir);
+        if (!File::isDirectory($absDir)) {
+            File::makeDirectory($absDir, 0755, true);
+        }
+
+        $filename = 'student_' . $student->id . '_' . Str::random(10) . '.webp';
+        $targetPath = $absDir . DIRECTORY_SEPARATOR . $filename;
+        $saved = false;
+
+        if (function_exists('imagewebp')) {
+            $realPath = $file->getRealPath();
+            $rawContent = $realPath ? file_get_contents($realPath) : false;
+            $img = $rawContent !== false ? @imagecreatefromstring($rawContent) : false;
+
+            if ($img === false && $realPath) {
+                $mime = strtolower((string) $file->getMimeType());
+                $img = match ($mime) {
+                    'image/webp' => function_exists('imagecreatefromwebp') ? @imagecreatefromwebp($realPath) : false,
+                    'image/jpeg', 'image/jpg' => function_exists('imagecreatefromjpeg') ? @imagecreatefromjpeg($realPath) : false,
+                    'image/png' => function_exists('imagecreatefrompng') ? @imagecreatefrompng($realPath) : false,
+                    default => false,
+                };
+            }
+
+            if ($img !== false) {
+                if (function_exists('exif_read_data') && in_array(strtolower((string) $file->getMimeType()), ['image/jpeg', 'image/jpg'], true)) {
+                    $exif = @exif_read_data($realPath);
+                    $orientation = (int) ($exif['Orientation'] ?? 1);
+                    $angle = match ($orientation) {
+                        3 => 180,
+                        6 => -90,
+                        8 => 90,
+                        default => 0,
+                    };
+                    if ($angle !== 0) {
+                        $rotated = imagerotate($img, $angle, 0);
+                        if ($rotated !== false) {
+                            imagedestroy($img);
+                            $img = $rotated;
+                        }
+                    }
+                }
+
+                $w = imagesx($img);
+                $h = imagesy($img);
+                $maxW = 480;
+                $maxH = 600;
+                if ($w > $maxW || $h > $maxH) {
+                    $ratio = min($maxW / max($w, 1), $maxH / max($h, 1));
+                    $nw = max(1, (int) round($w * $ratio));
+                    $nh = max(1, (int) round($h * $ratio));
+                    $resized = imagecreatetruecolor($nw, $nh);
+                    imagealphablending($resized, false);
+                    imagesavealpha($resized, true);
+                    imagecopyresampled($resized, $img, 0, 0, 0, 0, $nw, $nh, $w, $h);
+                    imagedestroy($img);
+                    $img = $resized;
+                }
+
+                if (!imageistruecolor($img)) {
+                    imagepalettetotruecolor($img);
+                }
+                imagealphablending($img, true);
+                imagesavealpha($img, true);
+
+                $saved = imagewebp($img, $targetPath, 82) && File::exists($targetPath) && File::size($targetPath) > 0;
+                imagedestroy($img);
+            }
+        } elseif (strtolower((string) $file->getMimeType()) === 'image/webp') {
+            $file->move($absDir, $filename);
+            $saved = File::exists($targetPath) && File::size($targetPath) > 0;
+        }
+
+        if (!$saved) {
+            if (File::exists($targetPath)) {
+                File::delete($targetPath);
+            }
+            throw ValidationException::withMessages([
+                'photo' => 'نەتوانرا وێنەکە بە شێوازی WebP پاشەکەوت بکرێت. تکایە وێنەیەکی دروست هەڵبژێرە یان دڵنیابە لە چالاکبوونی GD WebP لە سێرڤەر.',
+            ]);
+        }
+
+        if ($student->badge_photo && File::exists(public_path($student->badge_photo))) {
+            File::delete(public_path($student->badge_photo));
+        }
+
+        return $dir . '/' . $filename;
     }
 
     /**

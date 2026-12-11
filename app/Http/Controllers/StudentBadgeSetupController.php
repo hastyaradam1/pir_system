@@ -6,8 +6,6 @@ use App\Models\Student;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\File;
-use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -80,55 +78,7 @@ class StudentBadgeSetupController extends Controller
         ];
 
         if ($request->hasFile('photo')) {
-            $dir = 'uploads/student_badges';
-            $absDir = public_path($dir);
-            if (!File::isDirectory($absDir)) {
-                File::makeDirectory($absDir, 0755, true);
-            }
-
-            if ($student->badge_photo && File::exists(public_path($student->badge_photo))) {
-                File::delete(public_path($student->badge_photo));
-            }
-
-            $file = $request->file('photo');
-            $savedAsWebp = false;
-            $filename = 'student_' . $student->id . '_' . Str::random(10) . '.webp';
-            $targetPath = $absDir . DIRECTORY_SEPARATOR . $filename;
-
-            if (function_exists('imagewebp')) {
-                $rawContent = @file_get_contents($file->getRealPath());
-                $img = $rawContent ? @imagecreatefromstring($rawContent) : false;
-                if ($img !== false) {
-                    $w = imagesx($img);
-                    $h = imagesy($img);
-                    $maxW = 480;
-                    $maxH = 600;
-                    if ($w > $maxW || $h > $maxH) {
-                        $ratio = min($maxW / max($w, 1), $maxH / max($h, 1));
-                        $nw = max(1, (int) round($w * $ratio));
-                        $nh = max(1, (int) round($h * $ratio));
-                        $resized = imagecreatetruecolor($nw, $nh);
-                        imagealphablending($resized, false);
-                        imagesavealpha($resized, true);
-                        imagecopyresampled($resized, $img, 0, 0, 0, 0, $nw, $nh, $w, $h);
-                        imagedestroy($img);
-                        $img = $resized;
-                    }
-                    imagepalettetotruecolor($img);
-                    imagealphablending($img, true);
-                    imagesavealpha($img, true);
-                    $savedAsWebp = (bool) @imagewebp($img, $targetPath, 82);
-                    imagedestroy($img);
-                }
-            }
-
-            if (!$savedAsWebp) {
-                $ext = strtolower($file->getClientOriginalExtension() ?: 'webp');
-                $filename = 'student_' . $student->id . '_' . Str::random(10) . '.' . $ext;
-                $file->move($absDir, $filename);
-            }
-
-            $updates['badge_photo'] = $dir . '/' . $filename;
+            $updates['badge_photo'] = StudentBadgeController::storeBadgePhotoAsWebp($request->file('photo'), $student);
         }
 
         Student::withoutGlobalScopes()

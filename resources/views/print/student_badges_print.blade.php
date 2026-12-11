@@ -628,11 +628,11 @@
                         <div class="card-header">
                             <div class="header-top-row">
                                 @if($options['show_logos'])
-                                    <img src="{{ asset('images/logo/images.png') }}" alt="لۆگۆی پەیمانگە" class="header-logo" />
+                                    <img src="{{ asset('images/logo/wazarat_logo.png') }}" alt="لۆگۆی وەزارەت" class="header-logo is-wazarat" />
                                 @endif
                                 <div class="inst-name">{{ $options['institute_name'] }}</div>
                                 @if($options['show_logos'])
-                                    <span class="header-logo" style="background: transparent; visibility: hidden;"></span>
+                                    <img src="{{ asset('images/logo/images.png') }}" alt="لۆگۆی پەیمانگە" class="header-logo" />
                                 @endif
                             </div>
                             <div class="year-pill">

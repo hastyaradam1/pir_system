@@ -39,7 +39,7 @@ class QuizStatisticsExport implements FromCollection, WithStyles, WithEvents, Wi
         $rows = collect();
         
         // Header - Institute Name
-        $rows->push(['پەیمانگەی کۆمپیوتەری ڕانیەی ناحکومی', '', '', '', '', '']);
+        $rows->push(['پەیمانگەی ڕانیەی ناحکومی', '', '', '', '', '']);
         $rows->push(['هەڵسەنگاندنی کویزەکانی قوتابیان', '', '', '', '', '']);
         $rows->push(['', '', '', '', '', '']); // Empty row
         

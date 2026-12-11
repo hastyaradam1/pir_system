@@ -348,7 +348,7 @@
     <header>
         <img src="{{ asset('images/logo/images.png') }}" alt="Logo" />
         <div class="header-titles">
-            <h1>پەیمانگەی کۆمپیوتەری ڕانیەی ناحکومی</h1>
+            <h1>پەیمانگەی ڕانیەی ناحکومی</h1>
             <h2>ڕاپۆرتی گشتی بۆرد</h2>
             <div class="header-info">
                 <strong>{{ $className }}</strong> - {{ $educationYear }}
