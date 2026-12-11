@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { Head, router, useForm } from '@inertiajs/vue3'
 import { route } from 'ziggy-js'
 import { AlertCircle, Camera, CheckCircle2, RefreshCw, ShieldCheck, XCircle } from 'lucide-vue-next'
@@ -183,13 +183,12 @@ async function openCamera() {
     cameraStream.value = stream
     isCameraOpen.value = true
 
-    requestAnimationFrame(() => {
-      if (videoRef.value) {
-        videoRef.value.srcObject = stream
-        videoRef.value.play().catch(() => {})
-        startAnalysisLoop()
-      }
-    })
+    await nextTick()
+    if (videoRef.value) {
+      videoRef.value.srcObject = stream
+      await videoRef.value.play().catch(() => {})
+      startAnalysisLoop()
+    }
   } catch {
     cameraError.value =
       'ڕێگەپێدانی کامێرا نەدرا یان کامێرا بەردەست نییە. تکایە ڕێگە بە کامێرای ئامێرەکەت بدە تا وێنەی ڕاستەوخۆ بگریت.'
@@ -238,17 +237,29 @@ function analyzeCurrentFrame() {
   const totalPixels = ANALYSIS_W * ANALYSIS_H
   const currLuma = new Uint8Array(totalPixels)
 
-  // 1) Background metrics (top strip + upper left/right corners)
+  // 1) Background metrics (3 independent zones: top strip, upper-left, upper-right)
   let bgCount = 0
   let bgWhiteCount = 0
+  let bgDarkCount = 0
   let bgY = 0
   let bgYSq = 0
+  let bgR = 0
+  let bgG = 0
+  let bgB = 0
+  let bgCb = 0
+  let bgCr = 0
+  let topBgCount = 0
+  let topBgWhite = 0
+  let leftBgCount = 0
+  let leftBgWhite = 0
+  let rightBgCount = 0
+  let rightBgWhite = 0
 
-  // 2) Face oval metrics
+  // 2) Face oval metrics (aligned with visual guide)
   const cx = ANALYSIS_W * 0.5
-  const cy = ANALYSIS_H * 0.42
-  const rx = ANALYSIS_W * 0.21
-  const ry = ANALYSIS_H * 0.22
+  const cy = ANALYSIS_H * 0.44
+  const rx = ANALYSIS_W * 0.23
+  const ry = ANALYSIS_H * 0.25
 
   let ovalCount = 0
   let ovalSkinCount = 0
@@ -289,21 +300,55 @@ function analyzeCurrentFrame() {
       const minC = Math.min(r, g, b)
       const chroma = maxC - minC
 
-      // Background mask: top band + upper left & right corners
-      const isTopBg = y >= 2 && y <= 26 && x >= 12 && x <= ANALYSIS_W - 12
-      const isSideBg = y >= 20 && y <= 112 && (x <= 28 || x >= ANALYSIS_W - 28)
-      if (isTopBg || isSideBg) {
+      // YCbCr components (used for both background neutrality and skin-tone detection)
+      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b
+      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b
+
+      // Background mask: full top edge + upper left/right corners (catches shelves/frames/tiles)
+      const isTopBg = y >= 2 && y <= 20 && x >= 3 && x <= ANALYSIS_W - 4
+      const isLeftBg = y >= 16 && y <= 88 && x >= 3 && x <= 26
+      const isRightBg = y >= 16 && y <= 88 && x >= ANALYSIS_W - 27 && x <= ANALYSIS_W - 4
+      if (isTopBg || isLeftBg || isRightBg) {
         bgCount++
         bgY += luma
         bgYSq += luma * luma
-        if (luma >= 150 && chroma <= 42) {
+        bgR += r
+        bgG += g
+        bgB += b
+        bgCb += cb
+        bgCr += cr
+
+        if (luma < 170) {
+          bgDarkCount++
+        }
+
+        const sat = maxC > 0 ? chroma / maxC : 0
+        const colorDist = Math.hypot(cb - 128, cr - 128)
+        const isPixelWhite =
+          luma >= 202 &&
+          minC >= 188 &&
+          chroma <= 22 &&
+          sat <= 0.11 &&
+          colorDist <= 14
+
+        if (isPixelWhite) {
           bgWhiteCount++
+        }
+        if (isTopBg) {
+          topBgCount++
+          if (isPixelWhite) topBgWhite++
+        }
+        if (isLeftBg) {
+          leftBgCount++
+          if (isPixelWhite) leftBgWhite++
+        }
+        if (isRightBg) {
+          rightBgCount++
+          if (isPixelWhite) rightBgWhite++
         }
       }
 
       // YCbCr skin-tone detection (works across diverse skin tones)
-      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b
-      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b
       const isSkin = luma > 48 && luma < 240 && cb >= 75 && cb <= 129 && cr >= 131 && cr <= 178
 
       if (y < 24 && x >= 30 && x <= ANALYSIS_W - 30) {
@@ -346,12 +391,67 @@ function analyzeCurrentFrame() {
     }
   }
 
-  // Background evaluation
+  // Background texture & tile/seam edge detection (rejects tiled, brick, patterned, or cluttered walls)
+  let bgGradCount = 0
+  let bgGradSum = 0
+  let bgEdgePixels = 0
+  for (let y = 3; y <= 87; y++) {
+    const rowOffset = y * ANALYSIS_W
+    for (let x = 4; x <= ANALYSIS_W - 5; x++) {
+      const isTopBg = y <= 19
+      const isSideBg = y >= 17 && (x <= 25 || x >= ANALYSIS_W - 26)
+      if (!isTopBg && !isSideBg) continue
+
+      const idx = rowOffset + x
+      const gx = Math.abs(currLuma[idx] - currLuma[idx - 1])
+      const gy = Math.abs(currLuma[idx] - currLuma[idx - ANALYSIS_W])
+      const grad = gx + gy
+      bgGradSum += grad
+      bgGradCount++
+      if (grad >= 11) {
+        bgEdgePixels++
+      }
+    }
+  }
+  const bgAvgGrad = bgGradCount > 0 ? bgGradSum / bgGradCount : 0
+  const bgEdgeRatio = bgGradCount > 0 ? bgEdgePixels / bgGradCount : 0
+  const bgDarkRatio = bgCount > 0 ? bgDarkCount / bgCount : 1
+
+  // Strict white-background evaluation across all 3 zones (rejects gray, tiled, colored, dark, and busy walls)
   const bgAvgY = bgCount > 0 ? bgY / bgCount : 0
+  const bgAvgR = bgCount > 0 ? bgR / bgCount : 0
+  const bgAvgG = bgCount > 0 ? bgG / bgCount : 0
+  const bgAvgB = bgCount > 0 ? bgB / bgCount : 0
+  const bgAvgCb = bgCount > 0 ? bgCb / bgCount : 128
+  const bgAvgCr = bgCount > 0 ? bgCr / bgCount : 128
+  const bgAvgMax = Math.max(bgAvgR, bgAvgG, bgAvgB, 1)
+  const bgAvgMin = Math.min(bgAvgR, bgAvgG, bgAvgB)
+  const bgAvgChroma = bgAvgMax - bgAvgMin
+  const bgAvgSat = bgAvgChroma / bgAvgMax
+  const bgColorCast = Math.hypot(bgAvgCb - 128, bgAvgCr - 128)
   const bgVariance = bgCount > 0 ? Math.max(0, bgYSq / bgCount - bgAvgY * bgAvgY) : 999
   const bgStdDev = Math.sqrt(bgVariance)
   const bgWhiteRatio = bgCount > 0 ? bgWhiteCount / bgCount : 0
-  const backgroundOk = bgWhiteRatio >= 0.7 && bgAvgY >= 155 && bgStdDev <= 48
+  const topWhiteRatio = topBgCount > 0 ? topBgWhite / topBgCount : 0
+  const leftWhiteRatio = leftBgCount > 0 ? leftBgWhite / leftBgCount : 0
+  const rightWhiteRatio = rightBgCount > 0 ? rightBgWhite / rightBgCount : 0
+  const facePreviewAvgY = ovalCount > 0 ? ovalY / ovalCount : 0
+
+  let bgReason = ''
+  if (bgAvgChroma > 20 || bgAvgSat > 0.1 || bgColorCast > 13) {
+    bgReason = 'پشتەوەکە ڕەنگدارە و سپی نییە؛ تەنها لەبەردەم دیواری سپی ڕێگەپێدراوە.'
+  } else if (bgAvgY < 205 || bgAvgMin < 192) {
+    bgReason = 'پشتەوەکە خۆڵەمێشی یان تاریکە؛ پێویستە لەبەردەم دیوارێکی تەواو سپی و ڕووناک بوەستیت.'
+  } else if (bgDarkRatio > 0.04) {
+    bgReason = 'لە گۆشەکان یان پشتەوەت شتی تر یان سێبەر دەردەکەوێت؛ لەبەردەم دیوارێکی سپی و پاک بوەستە.'
+  } else if (bgStdDev > 24 || bgEdgeRatio > 0.055 || bgAvgGrad > 3.6) {
+    bgReason = 'پشتەوەکە کاشی یان نەخشدارە و سادە نییە؛ تەنها دیواری سپی و سادە قبوڵ دەکرێت.'
+  } else if (bgWhiteRatio < 0.85 || topWhiteRatio < 0.78 || leftWhiteRatio < 0.78 || rightWhiteRatio < 0.78) {
+    bgReason = 'هەموو بەشەکانی پشتەوەت سپی نین؛ دڵنیابە سەرەوە و هەردوو لای پشتت تەواو سپی بن.'
+  } else if (bgAvgY < facePreviewAvgY + 20 && bgAvgY < 222) {
+    bgReason = 'پشتەوەکە بە پێویست لە ڕووخسارت ڕووناکتر نییە؛ لەبەردەم دیواری سپی و ڕووناک بوەستە.'
+  }
+  const backgroundOk = bgReason === ''
 
   // Second pass inside face oval: subject contrast against background + Laplacian sharpness
   let ovalNonBgCount = 0
@@ -516,7 +616,7 @@ function analyzeCurrentFrame() {
     if (!faceOk) {
       guidanceMessage.value = faceReason
     } else if (!backgroundOk) {
-      guidanceMessage.value = 'پشتەوەکە سپی نییە یان ڕوون نییە؛ تکایە لەبەردەم دیوارێکی سپی بوەستە.'
+      guidanceMessage.value = bgReason
     } else if (!lightingOk) {
       guidanceMessage.value = lightReason
     } else if (!steadyOk) {
@@ -778,9 +878,9 @@ onBeforeUnmount(() => {
               />
 
               <!-- Frontal Face & Shoulders Framing Overlay -->
-              <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+              <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pt-2">
                 <div
-                  class="h-44 w-36 rounded-full border-2 shadow-[0_0_0_9999px_rgba(15,23,42,0.38)] transition-all duration-200"
+                  class="h-52 w-40 rounded-full border-2 shadow-[0_0_0_9999px_rgba(15,23,42,0.18)] transition-all duration-200"
                   :class="
                     allChecksPassed
                       ? 'border-emerald-400 border-solid scale-[1.01]'
