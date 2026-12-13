@@ -636,6 +636,7 @@ foreach ($subjects as $subject) {
 
             return [
                 'id' => $student->id,
+                'serial_number' => $student->serial_number,
                 'name' => $student->name,
                 'group' => $student->group,
                 'marks' => $studentMarks,

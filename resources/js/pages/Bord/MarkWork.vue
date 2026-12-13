@@ -1,6 +1,8 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
+import ExcelJS from 'exceljs'
+import { saveAs } from 'file-saver'
 import Layout from '@/layouts/AppLayout.vue'
 
 const props = defineProps({
@@ -95,7 +97,39 @@ const formatNumber = (value) => {
   return number.toFixed(2).replace(/\.?0+$/, '')
 }
 
-const getMarkValue = (mark) => {
+const isExporting = ref(false)
+const selectedExcelSubjectId = ref('all')
+
+watch(
+  () => props.subjects,
+  (subs) => {
+    if (!Array.isArray(subs) || subs.length === 0) {
+      selectedExcelSubjectId.value = ''
+      return
+    }
+    if (selectedExcelSubjectId.value === 'all') {
+      return
+    }
+    const exists = subs.some((s) => String(s.id) === String(selectedExcelSubjectId.value))
+    if (!exists) {
+      selectedExcelSubjectId.value = 'all'
+    }
+  },
+  { immediate: true }
+)
+
+const isAllExcelSubjects = computed(() => selectedExcelSubjectId.value === 'all')
+
+const selectedExcelSubject = computed(() => {
+  if (!Array.isArray(props.subjects) || props.subjects.length === 0) return null
+  if (isAllExcelSubjects.value) return null
+  return (
+    props.subjects.find((s) => String(s.id) === String(selectedExcelSubjectId.value)) ||
+    props.subjects[0]
+  )
+})
+
+const resolveRawMarkValue = (mark) => {
   if (selectedMark.value === 'empty') return ''
 
   if (!mark) {
@@ -124,6 +158,10 @@ const getMarkValue = (mark) => {
   return mark[selectedMark.value] || 0
 }
 
+const getMarkValue = (mark) => {
+  return formatNumber(resolveRawMarkValue(mark))
+}
+
 const markCellClass = (mark) => {
   if (selectedMark.value === 'empty') return 'bg-white'
 
@@ -131,7 +169,7 @@ const markCellClass = (mark) => {
   if (selectedMark.value === 'pract_and_n_sary_sal') {
      value = parseFloat(mark?.n_sary_sal || 0);
   } else {
-     value = parseFloat(getMarkValue(mark) || 0)
+     value = parseFloat(resolveRawMarkValue(mark) || 0)
   }
 
   if (value >= 50) {
@@ -143,6 +181,195 @@ const markCellClass = (mark) => {
   }
 
   return 'bg-gray-50 text-gray-500'
+}
+
+const getExcelCellValue = (mark) => {
+  if (selectedMark.value === 'empty') return ''
+
+  if (selectedMark.value === 'pract_and_n_sary_sal') {
+    const pract = parseFloat(mark?.practically_sary_sal || 0)
+    const nSary = parseFloat(mark?.n_sary_sal || 0)
+    const fmt = (v) => Number.isInteger(v) ? v.toString() : v.toFixed(2).replace(/\.?0+$/, '')
+    return `${fmt(pract)} - ${fmt(nSary)}`
+  }
+
+  const raw = resolveRawMarkValue(mark)
+  if (raw === '') return ''
+  const num = parseFloat(raw)
+  if (Number.isNaN(num)) return String(raw)
+  return Number.isInteger(num) ? num : Number(num.toFixed(2))
+}
+
+const buildSubjectWorkbookBuffer = async (targetSubject, groupLabel) => {
+  const workbook = new ExcelJS.Workbook()
+  workbook.creator = 'PIR Exam System'
+  workbook.created = new Date()
+
+  const worksheet = workbook.addWorksheet('Mark Work', {
+    views: [{ rightToLeft: true, showGridLines: true }],
+    pageSetup: {
+      paperSize: 9, // A4
+      orientation: 'portrait',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+    },
+  })
+
+  const thinBorder = {
+    top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  }
+  const headerBorder = {
+    top: { style: 'medium', color: { argb: 'FF0F172A' } },
+    bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+    left: { style: 'thin', color: { argb: 'FF334155' } },
+    right: { style: 'thin', color: { argb: 'FF334155' } },
+  }
+
+  // Table Header Row (Row 1)
+  const headers = ['Serial', 'Name', 'Grade']
+  const headerRow = worksheet.addRow(headers)
+  headerRow.height = 26
+  headerRow.eachCell((cell) => {
+    cell.font = { name: 'NRT Reg', size: 11, bold: false, color: { argb: 'FF0F172A' } }
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFE5E7EB' },
+    }
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+    cell.border = headerBorder
+  })
+
+  // Student Data Rows
+  filteredStudents.value.forEach((student, idx) => {
+    const serialVal = student.serial_number ?? (idx + 1)
+    const degreeVal = getExcelCellValue(student.marks?.[targetSubject.id])
+    const zebraFill = idx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF'
+
+    const row = worksheet.addRow([
+      serialVal,
+      student.name || '',
+      degreeVal,
+    ])
+    row.height = 24
+
+    row.eachCell((cell, colNumber) => {
+      cell.border = thinBorder
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: zebraFill },
+      }
+
+      if (colNumber === 1) {
+        cell.alignment = { vertical: 'middle', horizontal: 'center' }
+        cell.font = { name: 'NRT Reg', size: 11, bold: false, color: { argb: 'FF475569' } }
+      } else if (colNumber === 2) {
+        cell.alignment = { vertical: 'middle', horizontal: 'right' }
+        cell.font = { name: 'NRT Reg', size: 11, bold: false, color: { argb: 'FF0F172A' } }
+      } else {
+        cell.alignment = { vertical: 'middle', horizontal: 'center' }
+        if (selectedMark.value === 'empty' || cell.value === '') {
+          cell.font = { name: 'NRT Reg', size: 11, bold: false, color: { argb: 'FF0F172A' } }
+        } else if (typeof cell.value === 'number' && cell.value >= 50) {
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFDCFCE7' },
+          }
+          cell.font = { name: 'NRT Reg', size: 11, bold: false, color: { argb: 'FF166534' } }
+        } else if (typeof cell.value === 'number' && cell.value > 0 && cell.value < 50) {
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFFEF2F2' },
+          }
+          cell.font = { name: 'NRT Reg', size: 11, bold: false, color: { argb: 'FF991B1B' } }
+        } else {
+          cell.font = { name: 'NRT Reg', size: 11, bold: false, color: { argb: 'FF64748B' } }
+        }
+      }
+    })
+  })
+
+  // Total Students Summary Row
+  const totalRow = worksheet.addRow([
+    '',
+    `کۆی خوێندکاران: ${filteredStudents.value.length}`,
+    '',
+  ])
+  totalRow.height = 25
+  totalRow.eachCell((cell, colNumber) => {
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFE2E8F0' },
+    }
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FF94A3B8' } },
+      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    }
+    cell.font = { name: 'NRT Reg', size: 11, bold: true, color: { argb: 'FF0F172A' } }
+    cell.alignment = { vertical: 'middle', horizontal: colNumber === 2 ? 'right' : 'center' }
+  })
+
+  worksheet.getColumn(1).width = 14
+  worksheet.getColumn(2).width = 34
+  worksheet.getColumn(3).width = 18
+
+  return workbook.xlsx.writeBuffer()
+}
+
+const sanitizeFilePart = (val, fallback) =>
+  String(val || fallback).replace(/[^\w\u0600-\u06FF-]+/g, '_')
+
+const exportToExcel = async () => {
+  if (isExporting.value) return
+  const subjectsList = Array.isArray(props.subjects) ? props.subjects : []
+  if (subjectsList.length === 0) return
+
+  isExporting.value = true
+
+  try {
+    const groupLabel = selectedGroup.value === 'all' ? 'All' : selectedGroup.value
+    const cleanClass = sanitizeFilePart(props.className, 'Class')
+    const cleanFilter = sanitizeFilePart(selectedMark.value, 'marks')
+    const cleanGroup = sanitizeFilePart(groupLabel, 'all')
+    const yearPart = props.educationYear ? `_${props.educationYear}` : ''
+
+    if (isAllExcelSubjects.value) {
+      const { default: JSZip } = await import('jszip')
+      const zip = new JSZip()
+
+      for (const subj of subjectsList) {
+        const buffer = await buildSubjectWorkbookBuffer(subj, groupLabel)
+        const cleanSubject = sanitizeFilePart(subj.name, 'Subject')
+        const excelFileName = `Mark_Work_${cleanClass}_${cleanSubject}_${cleanGroup}_${cleanFilter}${yearPart}.xlsx`
+        zip.file(excelFileName, buffer)
+      }
+
+      const zipBlob = await zip.generateAsync({ type: 'blob' })
+      const zipFileName = `Mark_Work_${cleanClass}_All_Subjects_${cleanGroup}_${cleanFilter}${yearPart}.zip`
+      saveAs(zipBlob, zipFileName)
+      return
+    }
+
+    const targetSubject = selectedExcelSubject.value
+    if (!targetSubject) return
+
+    const buffer = await buildSubjectWorkbookBuffer(targetSubject, groupLabel)
+    const cleanSubject = sanitizeFilePart(targetSubject.name, 'Subject')
+    const fileName = `Mark_Work_${cleanClass}_${cleanSubject}_${cleanGroup}_${cleanFilter}${yearPart}.xlsx`
+    saveAs(new Blob([buffer], { type: 'application/octet-stream' }), fileName)
+  } finally {
+    isExporting.value = false
+  }
 }
 </script>
 
@@ -161,7 +388,26 @@ const markCellClass = (mark) => {
 
           </div>
 
-          <div class="flex gap-2 w-full sm:w-auto">
+          <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <select
+              v-if="props.subjects?.length"
+              v-model="selectedExcelSubjectId"
+              aria-label="هەڵبژاردنی بابەت بۆ ئێکسڵ"
+              class="flex-1 sm:flex-initial border-2 border-emerald-700 bg-white text-black rounded-lg px-2.5 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold focus:outline-none"
+            >
+              <option value="all">هەموو وانەکان</option>
+              <option v-for="sub in props.subjects" :key="sub.id" :value="sub.id">
+                {{ sub.name }}
+              </option>
+            </select>
+            <button
+              type="button"
+              @click="exportToExcel"
+              :disabled="isExporting || (!isAllExcelSubjects && !selectedExcelSubject)"
+              class="flex-1 sm:flex-initial bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg font-semibold transition text-xs sm:text-sm text-center cursor-pointer"
+            >
+              {{ isExporting ? 'دابەزاندن...' : 'ئێکسڵ (Excel)' }}
+            </button>
             <a
               :href="route('bord.mark.work.print', {
                 education_year: educationYear,
@@ -302,7 +548,7 @@ const markCellClass = (mark) => {
                     <span class="text-red-600 font-bold" dir="ltr">{{ formatNumber(student.marks[subject.id]?.n_sary_sal) }}</span>
                   </template>
                   <template v-else>
-                    {{ formatNumber(getMarkValue(student.marks[subject.id])) }}
+                    {{ getMarkValue(student.marks[subject.id]) }}
                   </template>
                 </td>
               </tr>
