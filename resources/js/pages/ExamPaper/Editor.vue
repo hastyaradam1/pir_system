@@ -2,7 +2,7 @@
 import Layout from '@/layouts/AppLayout.vue';
 import { Link, useForm, usePage } from '@inertiajs/vue3';
 import { route } from 'ziggy-js';
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { toast } from 'vue3-toastify';
 import 'vue3-toastify/dist/index.css';
 
@@ -149,6 +149,72 @@ function applyLanguageDefaults(lang) {
     }
   }
 }
+
+const A4_WIDTH_PX = 794; // 210mm at 96dpi (matches exam_paper_print.blade.php)
+const A4_MIN_HEIGHT_PX = 1123; // 297mm at 96dpi
+const previewViewportRef = ref(null);
+const previewSheetRef = ref(null);
+const previewScale = ref(1);
+const previewSheetHeight = ref(A4_MIN_HEIGHT_PX);
+let previewResizeObserver = null;
+
+function updatePreviewMetrics() {
+  if (previewViewportRef.value) {
+    const availW = previewViewportRef.value.clientWidth;
+    if (availW > 0) {
+      previewScale.value = Math.min(1, availW / A4_WIDTH_PX);
+    }
+  }
+  if (previewSheetRef.value) {
+    const h = previewSheetRef.value.scrollHeight;
+    if (h > 0) {
+      previewSheetHeight.value = Math.max(A4_MIN_HEIGHT_PX, h);
+    }
+  }
+}
+
+function attachPreviewObserver() {
+  if (previewResizeObserver) {
+    previewResizeObserver.disconnect();
+    previewResizeObserver = null;
+  }
+  if (typeof ResizeObserver === 'undefined') {
+    updatePreviewMetrics();
+    return;
+  }
+  previewResizeObserver = new ResizeObserver(() => {
+    updatePreviewMetrics();
+  });
+  if (previewViewportRef.value) previewResizeObserver.observe(previewViewportRef.value);
+  if (previewSheetRef.value) previewResizeObserver.observe(previewSheetRef.value);
+  updatePreviewMetrics();
+}
+
+onMounted(() => {
+  nextTick(attachPreviewObserver);
+});
+
+onBeforeUnmount(() => {
+  if (previewResizeObserver) {
+    previewResizeObserver.disconnect();
+    previewResizeObserver = null;
+  }
+});
+
+watch(showPreview, (visible) => {
+  if (visible) {
+    nextTick(attachPreviewObserver);
+  } else if (previewResizeObserver) {
+    previewResizeObserver.disconnect();
+    previewResizeObserver = null;
+  }
+});
+
+watch(
+  () => [form.questions, form.font_size, form.language, form.note, form.show_student_info],
+  () => nextTick(updatePreviewMetrics),
+  { deep: true }
+);
 
 const questionTypes = [
   { key: 'mcq', icon: '🔘', label: 'هەڵبژاردن (MCQ)' },
@@ -1521,90 +1587,130 @@ function questionTypeName(type) {
           <div class="bg-slate-200/80 rounded-2xl p-3.5 sm:p-4 border border-slate-300/80 sticky top-24 max-h-[84vh] overflow-y-auto">
             <div class="flex items-center justify-between mb-3 px-1">
               <span class="text-sm font-bold text-slate-700">👁️ پێشبینینی ڕاستەوخۆی کڵێشەی A4</span>
-              <span class="text-sm font-semibold text-slate-600">کڵێشەی فەرمی پەیمانگە</span>
+              <span class="text-xs font-semibold text-slate-600">A4 (210×297mm) · {{ Math.round(previewScale * 100) }}%</span>
             </div>
 
-            <!-- Simulated A4 Sheet -->
-            <div
-              :dir="isRtl ? 'rtl' : 'ltr'"
-              class="bg-white shadow-lg p-4 sm:p-5 text-black mx-auto"
-              :style="{
-                fontFamily: 'Calibri, \'Calibri Body\', \'Segoe UI\', Arial, sans-serif',
-                fontSize: `${Math.round(form.font_size * 1.333)}px`,
-                lineHeight: 1.45,
-              }"
-            >
-              <!-- Outer Full-Page Frame (Header Thick Border + Body Thin Border) -->
-              <div class="relative">
-                <!-- THICK BORDERED HEADER BOX -->
-                <div class="relative border-[3px] border-black px-2.5 py-1.5">
-                  <div class="grid grid-cols-[42%_16%_42%] items-center gap-0">
-                    <!-- Start Column: Institute, Stage, Exam Title, Name & Group -->
-                    <div class="space-y-0.5 min-w-0 leading-[1.15]" :class="isRtl ? 'text-right pl-2' : 'text-left pr-2'">
-                      <div class="font-bold text-[1.05em] leading-[1.15]">{{ form.institute_name }}</div>
-                      <div class="font-bold text-[1.02em] leading-[1.15]">{{ previewLabels.stage }} {{ form.stage_label || '—' }}</div>
-                      <div class="font-bold text-[1.02em] leading-[1.15] whitespace-nowrap">{{ previewTitleWithType }}</div>
-                      <div v-if="form.show_student_info" class="font-bold text-[0.98em] leading-[1.15] pt-0.5 flex items-baseline gap-0.5 w-full relative z-10">
-                        <span class="shrink-0">{{ previewLabels.name }}</span>
-                        <span class="w-[150px] max-w-[150px] min-w-[70px] shrink border-b-[2.5px] border-dotted border-black"></span>
-                        <span class="shrink-0 ps-1">{{ previewLabels.group }}</span>
-                        <span class="w-4 shrink-0 border-b-[2.5px] border-dotted border-black"></span>
-                      </div>
-                    </div>
-
-                    <!-- Center Column: Logo Only -->
-                    <div class="flex items-center justify-center">
-                      <img :src="logoUrl" alt="PIR" class="w-28 h-28 object-contain" />
-                    </div>
-
-                    <!-- End Column: Subject, Time, Date, Year -->
-                    <div class="space-y-0.5 min-w-0 leading-[1.15]" :class="isRtl ? 'text-right pr-2' : 'text-left pl-2'">
-                      <div class="font-bold text-[1.02em] leading-[1.15]">{{ previewLabels.subject }} {{ form.subject_label || '—' }}</div>
-                      <div class="font-bold text-[1.02em] leading-[1.15]">{{ previewLabels.time }} {{ localizeDigits(form.exam_time || '1 Hour', form.language) }}</div>
-                      <div class="font-bold text-[1.02em] leading-[1.15]">{{ previewLabels.date }} {{ formattedPreviewDate }}</div>
-                      <div class="font-bold text-[1.02em] leading-[1.15]">
-                      <template v-if="form.language === 'en'">{{ previewLabels.year }} ({{ formatAcademicYear(form.academic_year) }})</template>
-                      <template v-else>{{ previewLabels.year }} <bdi dir="ltr">({{ localizeDigits(formatAcademicYear(form.academic_year), form.language) }})</bdi></template>
-                    </div>
-                    </div>
-                  </div>
-
-                  <!-- Overlapping Score Circle on Bottom-End Border -->
-                  <div
-                    class="w-[84px] h-[84px] rounded-full border border-black bg-transparent flex flex-col justify-end items-center pb-3 absolute -bottom-[43px] z-10 pointer-events-none"
-                    :class="isRtl ? 'left-1' : 'right-1'"
-                  >
-                    <span class="font-semibold text-[1.05em] leading-none">{{ fmtNum(form.total_marks) }}</span>
-                  </div>
-                </div>
-
-                <!-- THIN BORDERED BODY BOX -->
-                <div class="border-x border-b border-black px-3.5 pt-5 pb-6 min-h-[540px]">
-                  <!-- Optional Note -->
-                  <div v-if="form.note" class="text-[0.9em] italic text-slate-700 mb-2" :class="isRtl ? 'pl-24' : 'pr-24'">
-                    <strong>{{ previewLabels.note }}</strong> {{ form.note }}
-                  </div>
-
-                  <!-- Questions Preview -->
-                  <div v-if="form.questions.length === 0" class="py-12 text-center text-slate-400 text-sm italic">
-                    پرسیارەکان لێرە دەردەکەون...
-                  </div>
-
-                  <div v-for="(q, qIdx) in form.questions" :key="q.id || qIdx">
-                    <hr v-if="qIdx > 0" class="border-0 border-t border-dashed border-black my-3.5" />
-
-                    <div class="py-1">
-                      <div
-                        class="flex items-baseline justify-between gap-2 mb-2"
-                        :class="qIdx === 0 ? (isRtl ? 'pl-[92px]' : 'pr-[92px]') : ''"
-                      >
-                        <div class="font-bold text-[1.02em]">
-                          {{ previewLabels.qPrefix }}{{ fmtNum(qIdx + 1) }}\ {{ q.title }}
+            <!-- True A4 Viewport (Scales 210mm A4 sheet 1:1 like PDF/Word) -->
+            <div ref="previewViewportRef" dir="ltr" class="w-full flex justify-center overflow-hidden">
+              <div
+                class="relative shrink-0"
+                :style="{
+                  width: `${Math.round(A4_WIDTH_PX * previewScale)}px`,
+                  height: `${Math.ceil(previewSheetHeight * previewScale)}px`,
+                }"
+              >
+                <!-- Simulated True A4 Sheet (Exact PDF/Word proportions) -->
+                <div
+                  ref="previewSheetRef"
+                  :dir="isRtl ? 'rtl' : 'ltr'"
+                  class="bg-white shadow-lg text-black absolute top-0 left-0 origin-top-left"
+                  :style="{
+                    width: `${A4_WIDTH_PX}px`,
+                    minHeight: `${A4_MIN_HEIGHT_PX}px`,
+                    padding: '8mm 9mm',
+                    transform: `scale(${previewScale})`,
+                    fontFamily: 'Calibri, \'Calibri Body\', \'Segoe UI\', Arial, sans-serif',
+                    fontSize: `${form.font_size}pt`,
+                    lineHeight: 1.45,
+                  }"
+                >
+                  <!-- Outer Full-Page Frame (Header Thick Border + Body Thin Border) -->
+                  <div class="relative flex flex-col" style="min-height: 277mm;">
+                    <!-- THICK BORDERED HEADER BOX -->
+                    <div class="relative border-[2.8px] border-black px-[10px] py-[5px]">
+                      <div class="grid grid-cols-[42%_16%_42%] items-center gap-0">
+                        <!-- Start Column: Institute, Stage, Exam Title, Name & Group -->
+                        <div class="min-w-0" :class="isRtl ? 'text-right pl-[8px]' : 'text-left pr-[8px]'">
+                          <div class="font-bold leading-[1.24] mb-[2px] break-words" :style="{ fontSize: `${form.font_size + 0.5}pt` }">
+                            <bdi>{{ form.institute_name }}</bdi>
+                          </div>
+                          <div class="font-bold leading-[1.24] mb-[2px] break-words" :style="{ fontSize: `${form.font_size + 0.5}pt` }">
+                            {{ previewLabels.stage }} <bdi>{{ form.stage_label || '—' }}</bdi>
+                          </div>
+                          <div class="font-bold leading-[1.24] mb-[2px] whitespace-nowrap" :style="{ fontSize: `${form.font_size + 0.5}pt` }">
+                            <bdi>{{ previewTitleWithType }}</bdi>
+                          </div>
+                          <div
+                            v-if="form.show_student_info"
+                            class="font-bold leading-[1.24] mt-[2px] flex items-baseline gap-[3px] w-full relative z-10 whitespace-nowrap"
+                            :style="{ fontSize: `${form.font_size}pt` }"
+                          >
+                            <span class="shrink-0">{{ previewLabels.name }}</span>
+                            <span class="w-[155px] min-w-[70px] shrink border-b-[2.2px] border-dotted border-black inline-block"></span>
+                            <span class="shrink-0">{{ previewLabels.group }}</span>
+                            <span class="w-[18px] shrink-0 border-b-[2.2px] border-dotted border-black inline-block"></span>
+                          </div>
                         </div>
-                    <div v-if="q.marks > 0" class="font-bold whitespace-nowrap">
-                      {{ formatMarksLabel(q.marks) }}
-                    </div>
+
+                        <!-- Center Column: Logo Only -->
+                        <div class="flex items-center justify-center text-center">
+                          <img :src="logoUrl" alt="PIR" class="w-[112px] h-[112px] object-contain" />
+                        </div>
+
+                        <!-- End Column: Subject, Time, Date, Year -->
+                        <div class="min-w-0" :class="isRtl ? 'text-right pr-[8px]' : 'text-left pl-[8px]'">
+                          <div class="font-bold leading-[1.24] mb-[2px] break-words" :style="{ fontSize: `${form.font_size + 0.5}pt` }">
+                            {{ previewLabels.subject }} <bdi>{{ form.subject_label || '—' }}</bdi>
+                          </div>
+                          <div class="font-bold leading-[1.24] mb-[2px] break-words" :style="{ fontSize: `${form.font_size + 0.5}pt` }">
+                            {{ previewLabels.time }} <bdi>{{ localizeDigits(form.exam_time || '1 Hour', form.language) }}</bdi>
+                          </div>
+                          <div class="font-bold leading-[1.24] mb-[2px] break-words" :style="{ fontSize: `${form.font_size + 0.5}pt` }">
+                            {{ previewLabels.date }} <bdi dir="ltr">{{ formattedPreviewDate }}</bdi>
+                          </div>
+                          <div
+                            class="font-bold leading-[1.24] whitespace-nowrap mb-0"
+                            :class="isRtl ? 'pl-[46px]' : 'pr-[46px]'"
+                            :style="{ fontSize: `${form.font_size + 0.5}pt` }"
+                          >
+                            <template v-if="form.language === 'en'">{{ previewLabels.year }} ({{ formatAcademicYear(form.academic_year) }})</template>
+                            <template v-else>{{ previewLabels.year }} <bdi dir="ltr">({{ localizeDigits(formatAcademicYear(form.academic_year), form.language) }})</bdi></template>
+                          </div>
+                        </div>
                       </div>
+
+                      <!-- Overlapping Score Circle on Bottom-End Border -->
+                      <div
+                        class="w-[84px] h-[84px] rounded-full border-[1.2px] border-black bg-transparent flex flex-col justify-end items-center pb-[12px] absolute -bottom-[43px] z-10 pointer-events-none"
+                        :class="isRtl ? 'left-[4px]' : 'right-[4px]'"
+                      >
+                        <span class="font-bold leading-none" :style="{ fontSize: `${form.font_size + 0.5}pt` }">{{ fmtNum(form.total_marks) }}</span>
+                      </div>
+                    </div>
+
+                    <!-- THIN BORDERED BODY BOX -->
+                    <div class="flex-1 border-x-[1.2px] border-b-[1.2px] border-black px-[14px] pt-[20px] pb-[18px] flex flex-col">
+                      <div class="flex-1">
+                        <!-- Optional Note -->
+                        <div
+                          v-if="form.note"
+                          class="italic text-slate-800 mb-2"
+                          :class="isRtl ? 'pl-[98px]' : 'pr-[98px]'"
+                          :style="{ fontSize: `${Math.max(9, form.font_size - 0.5)}pt` }"
+                        >
+                          <strong>{{ previewLabels.note }}</strong> {{ form.note }}
+                        </div>
+
+                        <!-- Questions Preview -->
+                        <div v-if="form.questions.length === 0" class="py-12 text-center text-slate-400 text-sm italic">
+                          پرسیارەکان لێرە دەردەکەون...
+                        </div>
+
+                        <div v-for="(q, qIdx) in form.questions" :key="q.id || qIdx">
+                          <hr v-if="qIdx > 0" class="border-0 border-t-[1.3px] border-dashed border-black my-3" />
+
+                          <div class="py-1">
+                            <div
+                              class="flex items-baseline justify-between gap-2 mb-2"
+                              :class="qIdx === 0 ? (isRtl ? 'pl-[96px]' : 'pr-[96px]') : ''"
+                            >
+                              <div class="font-bold text-[1.02em]">
+                                {{ previewLabels.qPrefix }}{{ fmtNum(qIdx + 1) }}\ {{ q.title }}
+                              </div>
+                              <div v-if="q.marks > 0" class="font-bold whitespace-nowrap">
+                                {{ formatMarksLabel(q.marks) }}
+                              </div>
+                            </div>
 
                       <!-- Image Above Question Body -->
                       <div v-if="q.image_url && (q.image_position || 'below') === 'above'" class="text-center my-2.5">
@@ -1785,19 +1891,29 @@ function questionTypeName(type) {
                     </div>
                   </div>
 
-                  <!-- Footer Preview -->
-                  <hr class="border-0 border-t border-dashed border-black my-4" />
-                  <div v-if="form.good_luck_text" class="text-center font-bold mb-3">
-                    {{ form.good_luck_text }}
-                  </div>
-                  <div class="grid grid-cols-2 gap-4 text-center">
-                    <div>
-                      <div class="font-bold">{{ form.examiner_label }}</div>
-                      <div>{{ form.examiner_name }}</div>
-                    </div>
-                    <div>
-                      <div class="font-bold">{{ form.member_label }}</div>
-                      <div>{{ form.member_name }}</div>
+                      </div>
+
+                      <!-- Footer Preview (Anchored at bottom of A4 frame like PDF/Word) -->
+                      <div class="mt-auto pt-2">
+                        <hr class="border-0 border-t-[1.3px] border-dashed border-black my-3" />
+                        <div
+                          v-if="form.good_luck_text"
+                          class="text-center font-bold mt-[6px] mb-[12px]"
+                          :style="{ fontSize: `${form.font_size + 0.5}pt` }"
+                        >
+                          {{ form.good_luck_text }}
+                        </div>
+                        <div class="grid grid-cols-2 gap-5 text-center">
+                          <div>
+                            <div class="font-bold mb-[3px]">{{ form.examiner_label }}</div>
+                            <div>{{ form.examiner_name }}</div>
+                          </div>
+                          <div>
+                            <div class="font-bold mb-[3px]">{{ form.member_label }}</div>
+                            <div>{{ form.member_name }}</div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
