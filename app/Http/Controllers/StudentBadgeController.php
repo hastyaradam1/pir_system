@@ -176,7 +176,6 @@ class StudentBadgeController extends Controller
             'selectedDepartmentId' => $selectedDepartmentId,
             'defaults' => [
                 'institute_name' => 'پەیمانگەی ڕانیەی ناحکومی',
-                'academic_year' => '2026 - 2027',
                 'issue_date' => now()->format('Y/m/d'),
                 'expiry_date' => '2031/10/01',
                 'brand_code' => 'PIR',
@@ -590,7 +589,6 @@ class StudentBadgeController extends Controller
 
         $options = [
             'institute_name' => trim((string) $request->query('institute_name', 'پەیمانگەی ڕانیەی ناحکومی')) ?: 'پەیمانگەی ڕانیەی ناحکومی',
-            'academic_year' => trim((string) $request->query('academic_year', '2026 - 2027')) ?: '2026 - 2027',
             'issue_date' => trim((string) $request->query('issue_date', now()->format('Y/m/d'))) ?: now()->format('Y/m/d'),
             'expiry_date' => trim((string) $request->query('expiry_date', '2031/10/01')) ?: '2031/10/01',
             'brand_code' => trim((string) $request->query('brand_code', 'PIR')) ?: 'PIR',

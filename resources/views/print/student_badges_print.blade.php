@@ -436,16 +436,36 @@
         }
 
         .header-logo.is-wazarat {
-            border-radius: 1.2mm;
+            border-radius: 50%;
+        }
+
+        .inst-name-wrap,
+        .ls-header-center {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 0.9mm;
         }
 
         .inst-name {
-            flex: 1;
             font-size: 6.9pt;
             line-height: 1.25;
             letter-spacing: 0.1px;
             color: #ffffff;
             text-align: center;
+        }
+
+        .brand-subtext {
+            font-size: 4.2pt;
+            letter-spacing: 0.6px;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.85);
+            font-family: 'Segoe UI', Arial, sans-serif;
+            text-align: center;
+            line-height: 1.1;
         }
 
         .year-pill {
@@ -859,10 +879,9 @@
                                 @endif
                                 <div class="ls-header-center">
                                     <div class="inst-name">{{ $options['institute_name'] }}</div>
-                                    <div class="ls-header-year">
-                                        <span>ساڵی خوێندن:</span>
-                                        <strong dir="ltr" style="font-family: 'Segoe UI', Arial, sans-serif; letter-spacing: 0.4px;">{{ $options['academic_year'] }}</strong>
-                                    </div>
+                                    @if($options['brand_subtext'] !== '')
+                                        <div class="brand-subtext" dir="ltr">{{ $options['brand_subtext'] }}</div>
+                                    @endif
                                 </div>
                                 @if($options['show_logos'])
                                     <img src="{{ asset('images/logo/images.png') }}" alt="لۆگۆی پەیمانگە" class="header-logo" />
@@ -908,19 +927,14 @@
                             </div>
 
                             <div class="card-footer">
-                                <div class="ls-expiry-wrap" style="gap: 2mm;">
-                                    <span style="display: inline-flex; align-items: center; gap: 0.8mm;">
-                                        <span class="expiry-label" style="font-size: 5pt;">دەرچوون:</span>
-                                        <span class="expiry-date" dir="ltr" style="font-family: 'Segoe UI', Arial, sans-serif; font-size: 5.3pt; color: #ffffff; letter-spacing: 0.3px; background: rgba(255,255,255,0.1); padding: 0.2mm 1.2mm; border-radius: 1mm;">{{ $options['issue_date'] }}</span>
-                                    </span>
-                                    <span style="display: inline-flex; align-items: center; gap: 0.8mm;">
-                                        <span class="expiry-label" style="font-size: 5pt;">بەسەرچوون:</span>
-                                        <span class="expiry-date" dir="ltr" style="font-family: 'Segoe UI', Arial, sans-serif; font-size: 5.3pt; letter-spacing: 0.3px; background: rgba(255,255,255,0.1); padding: 0.2mm 1.2mm; border-radius: 1mm;">{{ $options['expiry_date'] }}</span>
-                                    </span>
-                                </div>
-                                @if($options['brand_subtext'] !== '')
-                                    <span class="ls-brand-subtext" dir="ltr" style="margin-top: 0; font-size: 4.5pt; color: rgba(255,255,255,0.9);">{{ $options['brand_subtext'] }}</span>
-                                @endif
+                                <span style="display: inline-flex; align-items: center; gap: 0.8mm;">
+                                    <span class="expiry-label" style="font-size: 5pt;">دەرچوون:</span>
+                                    <span class="expiry-date" dir="ltr" style="font-family: 'Segoe UI', Arial, sans-serif; font-size: 5.3pt; color: #ffffff; letter-spacing: 0.3px; background: rgba(255,255,255,0.1); padding: 0.2mm 1.2mm; border-radius: 1mm;">{{ $options['issue_date'] }}</span>
+                                </span>
+                                <span style="display: inline-flex; align-items: center; gap: 0.8mm;">
+                                    <span class="expiry-label" style="font-size: 5pt;">بەسەرچوون:</span>
+                                    <span class="expiry-date" dir="ltr" style="font-family: 'Segoe UI', Arial, sans-serif; font-size: 5.3pt; letter-spacing: 0.3px; background: rgba(255,255,255,0.1); padding: 0.2mm 1.2mm; border-radius: 1mm;">{{ $options['expiry_date'] }}</span>
+                                </span>
                             </div>
                         @else
                         <!-- 1. Top Header + ساڵی خوێندن -->
@@ -929,14 +943,15 @@
                                 @if($options['show_logos'])
                                     <img src="{{ asset('images/logo/wazarat_logo.png') }}" alt="لۆگۆی وەزارەت" class="header-logo is-wazarat" />
                                 @endif
-                                <div class="inst-name">{{ $options['institute_name'] }}</div>
+                                <div class="inst-name-wrap">
+                                    <div class="inst-name">{{ $options['institute_name'] }}</div>
+                                    @if($options['brand_subtext'] !== '')
+                                        <div class="brand-subtext" dir="ltr">{{ $options['brand_subtext'] }}</div>
+                                    @endif
+                                </div>
                                 @if($options['show_logos'])
                                     <img src="{{ asset('images/logo/images.png') }}" alt="لۆگۆی پەیمانگە" class="header-logo" />
                                 @endif
-                            </div>
-                            <div class="year-pill">
-                                <span>ساڵی خوێندن:</span>
-                                <strong dir="ltr" style="font-family: 'Segoe UI', Arial, sans-serif; letter-spacing: 0.5px;">{{ $options['academic_year'] }}</strong>
                             </div>
                         </div>
 
@@ -990,9 +1005,6 @@
                                     <span class="brand-code">{{ $options['brand_code'] }}</span>
                                     <span class="brand-line"></span>
                                 </div>
-                                @if($options['brand_subtext'] !== '')
-                                    <div class="brand-subtext">{{ $options['brand_subtext'] }}</div>
-                                @endif
                             </div>
                         </div>
 

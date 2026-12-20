@@ -50,7 +50,6 @@ const props = defineProps<{
   selectedDepartmentId?: number | null
   defaults: {
     institute_name: string
-    academic_year: string
     issue_date?: string
     expiry_date: string
     brand_code: string
@@ -74,7 +73,6 @@ const searchQuery = ref<string>(props.filters.search || '')
 
 // Customizable badge fields matching the exact sketch
 const instituteName = ref<string>(props.defaults.institute_name)
-const academicYear = ref<string>(props.defaults.academic_year)
 const issueDate = ref<string>(props.defaults.issue_date || '2026/10/01')
 const expiryDate = ref<string>(props.defaults.expiry_date)
 const brandCode = ref<string>(props.defaults.brand_code)
@@ -468,7 +466,6 @@ function openPrintSheet() {
   }
 
   params.set('institute_name', instituteName.value)
-  params.set('academic_year', academicYear.value)
   params.set('issue_date', issueDate.value)
   params.set('expiry_date', expiryDate.value)
   params.set('brand_code', brandCode.value)
@@ -653,15 +650,6 @@ function openPrintSheet() {
               </div>
 
               <div>
-                <label class="block text-sm font-bold text-slate-700 mb-1.5">ساڵی خوێندن</label>
-                <input
-                  v-model="academicYear"
-                  type="text"
-                  class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-800"
-                />
-              </div>
-
-              <div>
                 <label class="block text-sm font-bold text-slate-700 mb-1.5">بەرواری دەرچوون</label>
                 <input
                   v-model="issueDate"
@@ -690,7 +678,7 @@ function openPrintSheet() {
               </div>
 
               <div class="sm:col-span-2">
-                <label class="block text-sm font-bold text-slate-700 mb-1.5">ژێرنووسی براند (ئارەزوومەندانە)</label>
+                <label class="block text-sm font-bold text-slate-700 mb-1.5">ناوی تەواوی پەیمانگە بە ئینگلیزی</label>
                 <input
                   v-model="brandSubtext"
                   type="text"
@@ -954,10 +942,20 @@ function openPrintSheet() {
                           v-if="showLogos"
                           src="/images/logo/wazarat_logo.png"
                           alt="لۆگۆی وەزارەت"
-                          class="w-9 h-9 object-contain bg-white rounded-md p-0.5 shrink-0"
+                          class="w-9 h-9 object-contain bg-white rounded-full p-0.5 shrink-0"
                         />
-                        <div class="flex-1 text-center text-[13px] font-bold leading-snug">
-                          {{ instituteName }}
+                        <div class="flex-1 text-center leading-snug">
+                          <div class="text-[13px] font-bold">
+                            {{ instituteName }}
+                          </div>
+                          <div
+                            v-if="brandSubtext"
+                            dir="ltr"
+                            class="text-[7.5px] tracking-[1.5px] uppercase opacity-85 mt-1.5"
+                            style="font-family: 'Segoe UI', Arial, sans-serif;"
+                          >
+                            {{ brandSubtext }}
+                          </div>
                         </div>
                         <img
                           v-if="showLogos"
@@ -967,17 +965,6 @@ function openPrintSheet() {
                         />
                     </div>
 
-                    <div
-                      class="inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-0.5 text-[12px]"
-                      style="background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.32);"
-                    >
-                      <span>ساڵی خوێندن:</span>
-                      <span
-                        dir="ltr"
-                        class="font-bold tracking-wider"
-                        :style="{ color: currentPalette.accentLight, fontFamily: `'Segoe UI', Arial, sans-serif` }"
-                      >{{ academicYear }}</span>
-                    </div>
                   </div>
 
                   <!-- 2. Body -->
@@ -1091,14 +1078,6 @@ function openPrintSheet() {
                           :style="{ background: `linear-gradient(90deg, transparent, ${currentPalette.accent}, transparent)` }"
                         ></span>
                       </div>
-                      <div
-                        v-if="brandSubtext"
-                        dir="ltr"
-                        class="text-[8.5px] tracking-[2px] text-slate-500 uppercase mt-1"
-                        style="font-family: 'Segoe UI', Arial, sans-serif;"
-                      >
-                        {{ brandSubtext }}
-                      </div>
                     </div>
                   </div>
 
@@ -1169,7 +1148,7 @@ function openPrintSheet() {
                         v-if="showLogos"
                         src="/images/logo/wazarat_logo.png"
                         alt="لۆگۆی وەزارەت"
-                        class="relative z-10 w-9 h-9 object-contain bg-white rounded-md p-0.5 shadow-sm shrink-0"
+                        class="relative z-10 w-9 h-9 object-contain bg-white rounded-full p-0.5 shadow-sm shrink-0"
                         :style="{ border: `1.5px solid ${currentPalette.accent}` }"
                       />
                       <div class="relative z-10 flex-1 text-center min-w-0">
@@ -1177,15 +1156,12 @@ function openPrintSheet() {
                           {{ instituteName }}
                         </div>
                         <div
-                          class="inline-flex items-center justify-center gap-1.5 mt-1 px-3 py-0.5 rounded-full text-[11px]"
-                          style="background: rgba(255,255,255,0.13); border: 1px solid rgba(255,255,255,0.28);"
+                          v-if="brandSubtext"
+                          dir="ltr"
+                          class="text-[7.5px] tracking-[1.5px] uppercase opacity-85 truncate mt-1.5"
+                          style="font-family: 'Segoe UI', Arial, sans-serif;"
                         >
-                          <span class="opacity-90">ساڵی خوێندن:</span>
-                          <span
-                            dir="ltr"
-                            class="font-bold tracking-wider"
-                            :style="{ color: currentPalette.accentLight, fontFamily: `'Segoe UI', Arial, sans-serif` }"
-                          >{{ academicYear }}</span>
+                          {{ brandSubtext }}
                         </div>
                       </div>
                       <img
@@ -1297,45 +1273,35 @@ function openPrintSheet() {
                         borderTop: `2px solid ${currentPalette.accent}`,
                       }"
                     >
-                      <div class="flex items-center gap-2.5">
-                        <div class="flex items-center gap-1">
-                          <span class="opacity-85">دەرچوون:</span>
-                          <span
-                            dir="ltr"
-                            class="font-bold text-[10.5px] tracking-wider px-1.5 py-0.5 rounded"
-                            :style="{
-                              color: '#ffffff',
-                              background: 'rgba(255,255,255,0.1)',
-                              fontFamily: `'Segoe UI', Arial, sans-serif`,
-                            }"
-                          >
-                            {{ issueDate }}
-                          </span>
-                        </div>
-                        <div class="flex items-center gap-1">
-                          <span class="opacity-85">بەسەرچوون:</span>
-                          <span
-                            dir="ltr"
-                            class="font-bold text-[10.5px] tracking-wider px-1.5 py-0.5 rounded"
-                            :style="{
-                              color: currentPalette.accentLight,
-                              background: 'rgba(255,255,255,0.1)',
-                              fontFamily: `'Segoe UI', Arial, sans-serif`,
-                            }"
-                          >
-                            {{ expiryDate }}
-                          </span>
-                        </div>
+                      <div class="flex items-center gap-1">
+                        <span class="opacity-85">دەرچوون:</span>
+                        <span
+                          dir="ltr"
+                          class="font-bold text-[10.5px] tracking-wider px-1.5 py-0.5 rounded"
+                          :style="{
+                            color: '#ffffff',
+                            background: 'rgba(255,255,255,0.1)',
+                            fontFamily: `'Segoe UI', Arial, sans-serif`,
+                          }"
+                        >
+                          {{ issueDate }}
+                        </span>
+                      </div>
+                      <div class="flex items-center gap-1">
+                        <span class="opacity-85">بەسەرچوون:</span>
+                        <span
+                          dir="ltr"
+                          class="font-bold text-[10.5px] tracking-wider px-1.5 py-0.5 rounded"
+                          :style="{
+                            color: currentPalette.accentLight,
+                            background: 'rgba(255,255,255,0.1)',
+                            fontFamily: `'Segoe UI', Arial, sans-serif`,
+                          }"
+                        >
+                          {{ expiryDate }}
+                        </span>
                       </div>
 
-                      <span
-                        v-if="brandSubtext"
-                        dir="ltr"
-                        class="text-[8.5px] font-semibold tracking-[0.8px] text-white/90 uppercase truncate"
-                        style="font-family: 'Segoe UI', Arial, sans-serif;"
-                      >
-                        {{ brandSubtext }}
-                      </span>
                     </div>
                   </template>
                 </div>
