@@ -929,11 +929,11 @@
                             <div class="card-footer">
                                 <span style="display: inline-flex; align-items: center; gap: 0.8mm;">
                                     <span class="expiry-label" style="font-size: 5pt;">دەرچوون:</span>
-                                    <span class="expiry-date" dir="ltr" style="font-family: 'Segoe UI', Arial, sans-serif; font-size: 5.3pt; color: #ffffff; letter-spacing: 0.3px; background: rgba(255,255,255,0.1); padding: 0.2mm 1.2mm; border-radius: 1mm;">{{ $options['issue_date'] }}</span>
+                                    <span class="expiry-date" dir="ltr" style="font-family: 'Segoe UI', Arial, sans-serif; font-size: 5.3pt; color: #ffffff; letter-spacing: 0.3px;">{{ $options['issue_date'] }}</span>
                                 </span>
                                 <span style="display: inline-flex; align-items: center; gap: 0.8mm;">
                                     <span class="expiry-label" style="font-size: 5pt;">بەسەرچوون:</span>
-                                    <span class="expiry-date" dir="ltr" style="font-family: 'Segoe UI', Arial, sans-serif; font-size: 5.3pt; letter-spacing: 0.3px; background: rgba(255,255,255,0.1); padding: 0.2mm 1.2mm; border-radius: 1mm;">{{ $options['expiry_date'] }}</span>
+                                    <span class="expiry-date" dir="ltr" style="font-family: 'Segoe UI', Arial, sans-serif; font-size: 5.3pt; letter-spacing: 0.3px;">{{ $options['expiry_date'] }}</span>
                                 </span>
                             </div>
                         @else

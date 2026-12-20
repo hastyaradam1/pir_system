@@ -1277,10 +1277,9 @@ function openPrintSheet() {
                         <span class="opacity-85">دەرچوون:</span>
                         <span
                           dir="ltr"
-                          class="font-bold text-[10.5px] tracking-wider px-1.5 py-0.5 rounded"
+                          class="font-bold text-[10.5px] tracking-wider"
                           :style="{
                             color: '#ffffff',
-                            background: 'rgba(255,255,255,0.1)',
                             fontFamily: `'Segoe UI', Arial, sans-serif`,
                           }"
                         >
@@ -1291,10 +1290,9 @@ function openPrintSheet() {
                         <span class="opacity-85">بەسەرچوون:</span>
                         <span
                           dir="ltr"
-                          class="font-bold text-[10.5px] tracking-wider px-1.5 py-0.5 rounded"
+                          class="font-bold text-[10.5px] tracking-wider"
                           :style="{
                             color: currentPalette.accentLight,
-                            background: 'rgba(255,255,255,0.1)',
                             fontFamily: `'Segoe UI', Arial, sans-serif`,
                           }"
                         >
