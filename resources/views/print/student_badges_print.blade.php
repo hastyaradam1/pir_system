@@ -338,9 +338,9 @@
         }
 
         .is-landscape .ls-expiry-wrap .expiry-date {
-            background: rgba(255, 255, 255, 0.1);
-            padding: 0.25mm 1.5mm;
-            border-radius: 1mm;
+            background: transparent;
+            padding: 0;
+            border-radius: 0;
         }
 
         .is-landscape .ls-brand-wrap {
