@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { Head, router, useForm } from '@inertiajs/vue3'
 import { route } from 'ziggy-js'
 import { AlertCircle, Camera, CheckCircle2, RefreshCw, ShieldCheck, XCircle } from 'lucide-vue-next'
-import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision'
 
 interface Props {
   bloodGroups: string[]
@@ -53,9 +52,6 @@ const analysisCanvasRef = ref<HTMLCanvasElement | null>(null)
 const cameraStream = ref<MediaStream | null>(null)
 const isCameraOpen = ref(false)
 const isAnalyzing = ref(false)
-const isSegmenterLoading = ref(false)
-const isSegmenterReady = ref(false)
-const isProcessingPhoto = ref(false)
 const cameraError = ref('')
 const capturedPreviewUrl = ref<string | null>(props.student.badge_photo_url || null)
 const shutterFlash = ref(false)
@@ -93,9 +89,6 @@ let nativeFaceDetector: BrowserFaceDetector | null = null
 let nativeFaceCount: number | null = null
 let nativeFaceBox: DetectedFaceBox['boundingBox'] | null = null
 let faceDetectBusy = false
-
-let imageSegmenter: ImageSegmenter | null = null
-let segmenterInitPromise: Promise<ImageSegmenter | null> | null = null
 
 if (typeof window !== 'undefined' && 'FaceDetector' in window) {
   try {
@@ -139,178 +132,7 @@ function resetCheckerState() {
   nativeFaceCount = null
   nativeFaceBox = null
   faceDetectBusy = false
-  isProcessingPhoto.value = false
   isCapturing = false
-}
-
-async function ensureSegmenter(): Promise<ImageSegmenter | null> {
-  if (imageSegmenter) {
-    isSegmenterReady.value = true
-    return imageSegmenter
-  }
-  if (segmenterInitPromise) return segmenterInitPromise
-
-  isSegmenterLoading.value = true
-  segmenterInitPromise = (async () => {
-    const wasmUrl = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm'
-    const modelUrl =
-      'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite'
-    try {
-      const vision = await FilesetResolver.forVisionTasks(wasmUrl)
-      const segmenter = await ImageSegmenter.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: modelUrl,
-          delegate: 'GPU',
-        },
-        runningMode: 'IMAGE',
-        outputCategoryMask: false,
-        outputConfidenceMasks: true,
-      })
-      imageSegmenter = segmenter
-      isSegmenterReady.value = true
-      return segmenter
-    } catch {
-      try {
-        const vision = await FilesetResolver.forVisionTasks(wasmUrl)
-        const segmenter = await ImageSegmenter.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath: modelUrl,
-            delegate: 'CPU',
-          },
-          runningMode: 'IMAGE',
-          outputCategoryMask: false,
-          outputConfidenceMasks: true,
-        })
-        imageSegmenter = segmenter
-        isSegmenterReady.value = true
-        return segmenter
-      } catch {
-        isSegmenterReady.value = false
-        return null
-      }
-    } finally {
-      isSegmenterLoading.value = false
-    }
-  })()
-
-  return segmenterInitPromise
-}
-
-function samplePersonAlpha(mask: Float32Array, mw: number, mh: number, u: number, v: number): number {
-  if (!mw || !mh || !mask.length) return 1
-  const x = Math.min(mw - 1, Math.max(0, u * (mw - 1)))
-  const y = Math.min(mh - 1, Math.max(0, v * (mh - 1)))
-  const x0 = Math.floor(x)
-  const y0 = Math.floor(y)
-  const x1 = Math.min(mw - 1, x0 + 1)
-  const y1 = Math.min(mh - 1, y0 + 1)
-  const fx = x - x0
-  const fy = y - y0
-
-  const p00 = mask[y0 * mw + x0]
-  const p10 = mask[y0 * mw + x1]
-  const p01 = mask[y1 * mw + x0]
-  const p11 = mask[y1 * mw + x1]
-
-  const top = p00 + (p10 - p00) * fx
-  const bot = p01 + (p11 - p01) * fx
-  const raw = top + (bot - top) * fy
-
-  // Smoothstep transition around person boundary for natural edges
-  const low = 0.35
-  const high = 0.72
-  if (raw <= low) return 0
-  if (raw >= high) return 1
-  const t = (raw - low) / (high - low)
-  return t * t * (3 - 2 * t)
-}
-
-function applyWhiteBackgroundToCanvas(
-  canvas: HTMLCanvasElement,
-  ctx: CanvasRenderingContext2D,
-  segmenter: ImageSegmenter | null,
-) {
-  if (!segmenter) return
-
-  let result: ReturnType<ImageSegmenter['segment']> | null = null
-  try {
-    result = segmenter.segment(canvas)
-    const masks = result.confidenceMasks
-    if (!masks || masks.length === 0) return
-
-    const labels = segmenter.getLabels?.() ?? []
-    let targetMask = masks[0]
-    let invertMask = false
-
-    if (masks.length >= 2) {
-      const personIdx = labels.findIndex((l) => /person|selfie|foreground/i.test(l))
-      targetMask = masks[personIdx >= 0 ? personIdx : 1]
-    } else {
-      invertMask = labels.length > 0 && /background/i.test(labels[0])
-    }
-
-    const raw = targetMask.getAsFloat32Array()
-    const mw = targetMask.width
-    const mh = targetMask.height
-    const personMask = new Float32Array(raw.length)
-
-    for (let i = 0; i < raw.length; i++) {
-      personMask[i] = invertMask ? 1 - raw[i] : raw[i]
-    }
-
-    // Guard against inverted masks
-    let centerSum = 0
-    let centerCount = 0
-    const xStart = Math.floor(mw * 0.3)
-    const xEnd = Math.floor(mw * 0.7)
-    const yStart = Math.floor(mh * 0.25)
-    const yEnd = Math.floor(mh * 0.75)
-    for (let y = yStart; y < yEnd; y++) {
-      const row = y * mw
-      for (let x = xStart; x < xEnd; x++) {
-        centerSum += personMask[row + x]
-        centerCount++
-      }
-    }
-    const centerAvg = centerCount > 0 ? centerSum / centerCount : 0
-
-    let edgeSum = 0
-    for (let x = 0; x < mw; x++) {
-      edgeSum += personMask[x]
-    }
-    const edgeAvg = mw > 0 ? edgeSum / mw : 0
-
-    if (edgeAvg > 0.75 && centerAvg < 0.35) {
-      for (let i = 0; i < personMask.length; i++) {
-        personMask[i] = 1 - personMask[i]
-      }
-    }
-
-    const outW = canvas.width
-    const outH = canvas.height
-    const imgData = ctx.getImageData(0, 0, outW, outH)
-    const px = imgData.data
-
-    for (let y = 0; y < outH; y++) {
-      const v = y / Math.max(1, outH - 1)
-      const rowBase = y * outW * 4
-      for (let x = 0; x < outW; x++) {
-        const u = x / Math.max(1, outW - 1)
-        const alpha = samplePersonAlpha(personMask, mw, mh, u, v)
-        const idx = rowBase + x * 4
-        px[idx] = Math.round(px[idx] * alpha + 255 * (1 - alpha))
-        px[idx + 1] = Math.round(px[idx + 1] * alpha + 255 * (1 - alpha))
-        px[idx + 2] = Math.round(px[idx + 2] * alpha + 255 * (1 - alpha))
-        px[idx + 3] = 255
-      }
-    }
-
-    ctx.putImageData(imgData, 0, 0)
-  } catch {
-    // If single-shot segmentation fails, keep the captured frame cleanly
-  } finally {
-    result?.close()
-  }
 }
 
 function stopAnalysisLoop() {
@@ -365,7 +187,6 @@ async function openCamera() {
     if (videoRef.value) {
       videoRef.value.srcObject = stream
       await videoRef.value.play().catch(() => {})
-      void ensureSegmenter()
       startAnalysisLoop()
     }
   } catch {
@@ -619,10 +440,7 @@ function analyzeCurrentFrame() {
   const facePreviewAvgY = ovalCount > 0 ? ovalY / ovalCount : 0
 
   let bgReason = ''
-  if (isSegmenterReady.value || isSegmenterLoading.value) {
-    // AI white-background conversion runs automatically once on capture (zero live lag)
-    bgReason = ''
-  } else if (bgAvgChroma > 20 || bgAvgSat > 0.1 || bgColorCast > 13) {
+  if (bgAvgChroma > 20 || bgAvgSat > 0.1 || bgColorCast > 13) {
     bgReason = 'پشتەوەکە ڕەنگدارە و سپی نییە؛ تەنها لەبەردەم دیواری سپی ڕێگەپێدراوە.'
   } else if (bgAvgY < 205 || bgAvgMin < 192) {
     bgReason = 'پشتەوەکە خۆڵەمێشی یان تاریکە؛ پێویستە لەبەردەم دیوارێکی تەواو سپی و ڕووناک بوەستیت.'
@@ -850,11 +668,7 @@ async function capturePhoto() {
   ctx.drawImage(video, sx, sy, sw, sh, 0, 0, CAPTURE_W, CAPTURE_H)
   ctx.restore()
 
-  // 2) Run AI background removal ONCE on the captured frame (pure #FFFFFF background)
-  const segmenter = await ensureSegmenter()
-  applyWhiteBackgroundToCanvas(canvas, ctx, segmenter)
-
-  // 3) Encode compact WebP photo
+  // 2) Encode compact WebP photo
   canvas.toBlob(
     (blob) => {
       isProcessingPhoto.value = false
@@ -895,11 +709,6 @@ function logout() {
 
 onBeforeUnmount(() => {
   stopCamera()
-  if (imageSegmenter) {
-    imageSegmenter.close()
-    imageSegmenter = null
-    segmenterInitPromise = null
-  }
   if (capturedPreviewUrl.value && capturedPreviewUrl.value.startsWith('blob:')) {
     URL.revokeObjectURL(capturedPreviewUrl.value)
   }
@@ -1062,7 +871,6 @@ onBeforeUnmount(() => {
             <div class="flex-1 space-y-1.5 text-sm sm:text-base text-slate-800">
               <p class="font-bold text-[#0f2a4a]">مەرجەکانی وێنەگرتنی خۆکاری باج:</p>
               <ul class="space-y-1 text-sm text-slate-700 leading-relaxed list-disc pr-5">
-                <li><strong>باگراوندی سپی خۆکار:</strong> هەر باگراوندێک لە پشتت بێت بە زیرەکی دەستکرد دەکرێتە سپی ساف و ڕوون.</li>
                 <li><strong>ڕاستەوخۆ و ڕووبەڕوو:</strong> کامێراکە ڕاستەوخۆ ڕووی لە دەموچاوت بێت و سەرت ڕێک بێت.</li>
                 <li><strong>وێنەگرتنی خۆکار (٣ چرکە):</strong> کاتێک هەموو مەرجەکان دروست بن، چرکەژمێر دێتە سەر شاشە و دوای ٣ چرکە خۆی وێنەکە دەگرێت.</li>
               </ul>
@@ -1086,7 +894,7 @@ onBeforeUnmount(() => {
             >
               <ShieldCheck v-if="allChecksPassed" class="h-5 w-5 shrink-0 text-emerald-300" />
               <AlertCircle v-else class="h-5 w-5 shrink-0 text-amber-300" />
-              <span>{{ isSegmenterLoading ? 'چالاککردنی باگراوندی سپیی خۆکار...' : guidanceMessage }}</span>
+              <span>{{ guidanceMessage }}</span>
             </div>
 
             <!-- Video Container (4:5 Portrait) -->
@@ -1101,15 +909,6 @@ onBeforeUnmount(() => {
                 muted
                 class="h-full w-full object-cover -scale-x-100"
               />
-
-              <!-- Processing White Background Overlay (runs once on capture) -->
-              <div
-                v-if="isProcessingPhoto"
-                class="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-950/70 text-white"
-              >
-                <div class="h-9 w-9 animate-spin rounded-full border-4 border-white/30 border-t-emerald-400"></div>
-                <span class="text-sm font-bold">خەریکی سپیکردنی باگراوند...</span>
-              </div>
 
               <!-- Frontal Face & Shoulders Framing Overlay -->
               <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pt-2">
@@ -1170,19 +969,6 @@ onBeforeUnmount(() => {
 
             <!-- Live 4-Point Compliance Checklist -->
             <div class="grid grid-cols-2 gap-2 text-right max-w-md mx-auto">
-              <div
-                class="flex items-center gap-2 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold border transition-colors"
-                :class="
-                  checks.background
-                    ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
-                    : 'bg-rose-500/15 border-rose-400/40 text-rose-200'
-                "
-              >
-                <CheckCircle2 v-if="checks.background" class="h-4 w-4 shrink-0 text-emerald-400" />
-                <XCircle v-else class="h-4 w-4 shrink-0 text-rose-400" />
-                <span>باگراوندی سپیی خۆکار</span>
-              </div>
-
               <div
                 class="flex items-center gap-2 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold border transition-colors"
                 :class="
