@@ -23,3 +23,8 @@ yarn-error.log
 /.vscode
 /.zed
 AGENTS.md
+
+# Ignore storage contents except gitkeep
+/storage/**/*
+!/storage/**/.gitkeep
+!/storage/.gitkeep
