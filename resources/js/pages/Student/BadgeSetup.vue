@@ -659,8 +659,6 @@ async function capturePhoto() {
     return
   }
 
-  isProcessingPhoto.value = true
-
   // 1) Draw mirrored cropped portrait onto output canvas
   ctx.save()
   ctx.translate(CAPTURE_W, 0)
@@ -671,7 +669,6 @@ async function capturePhoto() {
   // 2) Encode compact WebP photo
   canvas.toBlob(
     (blob) => {
-      isProcessingPhoto.value = false
       if (!blob) {
         isCapturing = false
         return
