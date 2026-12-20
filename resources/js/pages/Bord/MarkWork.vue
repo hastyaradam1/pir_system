@@ -513,6 +513,12 @@ const exportToExcel = async () => {
                   ناوی خوێندکار
                 </th>
                 <th
+                  class="border border-gray-600 px-1 sm:px-2 py-1.5 sm:py-2 bg-gray-800 text-[10px] sm:text-xs md:text-sm whitespace-nowrap"
+                  rowspan="2"
+                >
+                  سڕیاڵ
+                </th>
+                <th
                   v-for="subject in visibleSubjects"
                   :key="subject.id"
                   class="border border-gray-600 px-1 py-2 text-center min-w-[35px] sm:min-w-[45px] md:min-w-[50px]"
@@ -543,6 +549,14 @@ const exportToExcel = async () => {
                   :class="index % 2 === 0 ? 'bg-gray-50' : 'bg-white'"
                 >
                   <div class="truncate">{{ student.name }} ({{ student.group }})</div>
+                </td>
+
+                <td
+                  class="border border-gray-300 px-1 sm:px-2 py-1.5 sm:py-2 text-center font-semibold text-[10px] sm:text-xs md:text-sm whitespace-nowrap"
+                  :class="index % 2 === 0 ? 'bg-gray-50' : 'bg-white'"
+                  dir="ltr"
+                >
+                  {{ student.serial_number ?? '-' }}
                 </td>
 
                 <td
