@@ -1,7 +1,7 @@
 <script setup>
 import Layout from '@/layouts/AppLayout.vue'
 import axios from 'axios'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { route } from 'ziggy-js'
 import { toast } from 'vue3-toastify'
 import 'vue3-toastify/dist/index.css'
@@ -237,6 +237,104 @@ const activeSectorGradesSlotId = ref('')
 const hoveredProctorTeacherId = ref(null)
 const selectedProctorCell = ref(null) // { tableIdx, sectorNum, date }
 
+// ===== Revert / Unsaved-changes tracking =====
+// Deep-clone snapshot of everything that edits can change, captured on
+// generate / load / save. "Revert" restores this snapshot.
+const savedSnapshot = ref(null)
+const cloneDeep = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
+// Build the comparable state object from the current reactive values
+const buildStateSnapshot = () => ({
+  instituteName: instituteName.value,
+  title: title.value,
+  startDate: startDate.value,
+  endDate: endDate.value,
+  activeShift: activeShift.value,
+  excludedDates: excludedDates.value,
+  useKurdishDigits: useKurdishDigits.value,
+  selectedGradeIds: selectedGradeIds.value,
+  excludedSubjectIds: excludedSubjectIds.value,
+  pairs: pairs.value,
+  syncSameTeacherSameSubject: syncSameTeacherSameSubject.value,
+  syncStageOneCommon: syncStageOneCommon.value,
+  syncSameTeacherAll: syncSameTeacherAll.value,
+  avoidTeacherOtherTimeSlot: avoidTeacherOtherTimeSlot.value,
+  subjectRules: subjectRules.value,
+  notes: notes.value,
+  timeNotes: timeNotes.value,
+  timeGroups: timeGroups.value,
+  scheduleData: scheduleData.value,
+  proctoringData: proctoringData.value,
+  proctoringSectorsCount: proctoringSectorsCount.value,
+  proctoringProctorsPerSector: proctoringProctorsPerSector.value,
+  proctoringAddHonorific: proctoringAddHonorific.value,
+  proctoringAvoidCommittee: proctoringAvoidCommittee.value,
+  proctoringAvoidSameDayOtherSlot: proctoringAvoidSameDayOtherSlot.value,
+  proctoringAllowOtherSlotOnExamDay: proctoringAllowOtherSlotOnExamDay.value,
+  committeeTeacherIds: committeeTeacherIds.value,
+  excludedTeacherIds: excludedTeacherIds.value,
+  proctoringNotes: proctoringNotes.value,
+  proctoringSectorNames: proctoringSectorNames.value,
+  proctoringSectorExcludedGrades: proctoringSectorExcludedGrades.value,
+  proctoringSectorIncludedGrades: proctoringSectorIncludedGrades.value,
+})
+// Capture the baseline AFTER watchers have settled (they mutate scheduleData /
+// proctoringData on the next tick), so no-change state compares equal.
+const captureSnapshot = () => {
+  nextTick(() => {
+    nextTick(() => {
+      savedSnapshot.value = cloneDeep(buildStateSnapshot())
+    })
+  })
+}
+
+// Current state (same shape as snapshot) used for dirty detection
+const currentSnapshot = computed(() => JSON.stringify(buildStateSnapshot()))
+
+const hasUnsavedChanges = computed(() => {
+  if (!savedSnapshot.value) return false
+  return currentSnapshot.value !== JSON.stringify(savedSnapshot.value)
+})
+
+// Revert all edits back to the last snapshot (generate / load / save)
+const revertChanges = () => {
+  const s = savedSnapshot.value
+  if (!s) return
+  instituteName.value = s.instituteName
+  title.value = s.title
+  startDate.value = s.startDate
+  endDate.value = s.endDate
+  activeShift.value = s.activeShift
+  excludedDates.value = cloneDeep(s.excludedDates)
+  useKurdishDigits.value = s.useKurdishDigits
+  selectedGradeIds.value = cloneDeep(s.selectedGradeIds)
+  excludedSubjectIds.value = cloneDeep(s.excludedSubjectIds)
+  pairs.value = cloneDeep(s.pairs)
+  syncSameTeacherSameSubject.value = s.syncSameTeacherSameSubject
+  syncStageOneCommon.value = s.syncStageOneCommon
+  syncSameTeacherAll.value = s.syncSameTeacherAll
+  avoidTeacherOtherTimeSlot.value = s.avoidTeacherOtherTimeSlot
+  subjectRules.value = cloneDeep(s.subjectRules)
+  notes.value = cloneDeep(s.notes)
+  timeNotes.value = cloneDeep(s.timeNotes)
+  timeGroups.value = cloneDeep(s.timeGroups)
+  scheduleData.value = cloneDeep(s.scheduleData)
+  proctoringData.value = cloneDeep(s.proctoringData)
+  proctoringSectorsCount.value = s.proctoringSectorsCount
+  proctoringProctorsPerSector.value = s.proctoringProctorsPerSector
+  proctoringAddHonorific.value = s.proctoringAddHonorific
+  proctoringAvoidCommittee.value = s.proctoringAvoidCommittee
+  proctoringAvoidSameDayOtherSlot.value = s.proctoringAvoidSameDayOtherSlot
+  proctoringAllowOtherSlotOnExamDay.value = s.proctoringAllowOtherSlotOnExamDay
+  committeeTeacherIds.value = cloneDeep(s.committeeTeacherIds)
+  excludedTeacherIds.value = cloneDeep(s.excludedTeacherIds)
+  proctoringNotes.value = cloneDeep(s.proctoringNotes)
+  proctoringSectorNames.value = cloneDeep(s.proctoringSectorNames)
+  proctoringSectorExcludedGrades.value = cloneDeep(s.proctoringSectorExcludedGrades)
+  proctoringSectorIncludedGrades.value = cloneDeep(s.proctoringSectorIncludedGrades)
+  selectedCells.value = []
+  toast.info('گۆڕانکارییەکان گەڕێندرایەوە بۆ دۆخی پاشەکەوتکراو')
+}
+
 // Helpers
 const KURDISH_DAYS = ['١ شەممە', '٢ شەممە', '٣ شەممە', '٤ شەممە', '٥ شەممە', 'هەینی', 'شەممە']
 
@@ -245,6 +343,9 @@ const toKurdishDigits = (str) => {
   const map = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩']
   return String(str).replace(/\d/g, (d) => map[d])
 }
+
+// Isolate a name so its direction (LTR/RTL) never reorders the surrounding RTL sentence
+const bidiName = (name) => `\u2066${name}\u2069`
 
 // Compute all dates in range (excluding Fridays) for live preview & holiday toggle
 const calendarDaysInRange = computed(() => {
@@ -1173,6 +1274,7 @@ const generateSchedule = async (shuffle = false) => {
     warnings.value = data.warnings || []
     stats.value = data.stats || null
     showConfigPanel.value = false
+    captureSnapshot()
 
     if (warnings.value.length > 0) {
       toast.warning(data.message)
@@ -1328,7 +1430,7 @@ const moveSingleSubjectFromPair = (fromRowIdx, fromSubIdx, toRowIdx, gradeId) =>
     }
     cancelDetachingSubject()
     clearSelectedCells()
-    toast.success(`وانەی «${movedSub.name}» جیاکرایە��ە و لەگەڵ «${existingSub.name}» هاوجووت کرا`)
+    toast.success(`وانەی «${bidiName(movedSub.name)}» جیاکرایەوە و لەگەڵ «${bidiName(existingSub.name)}» هاوجووت کرا`)
     return true
   }
 
@@ -1342,7 +1444,7 @@ const moveSingleSubjectFromPair = (fromRowIdx, fromSubIdx, toRowIdx, gradeId) =>
   const dayLabel = rows[toRowIdx]?.day_name
     ? `${rows[toRowIdx].day_name} (${rows[toRowIdx].formatted_date || ''})`
     : `ڕۆژی ${toKurdishDigits(toRowIdx + 1)}`
-  toast.success(`وانەی «${movedSub.name}» جیاکرایەوە و گواسترایەوە بۆ ${dayLabel}`)
+  toast.success(`وانەی «${bidiName(movedSub.name)}» جیاکرایەوە و گواسترایەوە بۆ ${bidiName(dayLabel)}`)
   return true
 }
 
@@ -1376,7 +1478,7 @@ const pairTwoCells = (fromRowIdx, toRowIdx, gradeId) => {
   }
   rows[fromRowIdx].cells[gKey] = null
   clearSelectedCells()
-  toast.success(`وانەکانی «${subFirst.name}» و «${subSecond.name}» هاوجووت کران`)
+  toast.success(`وانەکانی «${bidiName(subFirst.name)}» و «${bidiName(subSecond.name)}» هاوجووت کران`)
   return true
 }
 
@@ -1412,7 +1514,7 @@ const unpairCell = (rowIndex, gradeId) => {
   if (emptyRowIdx === -1) {
     startDetachingSubject(rowIndex, gKey, 1)
     toast.info(
-      `ڕۆژی بەتاڵ نییە — کلیک لەسەر هەر وانەیەکی تاک بکە لە هەمان ستووندا بۆ هاوجووتکردنی «${cell.subjects[1].name}» لەگەڵی`
+      `ڕۆژی بەتاڵ نییە — کلیک لەسەر هەر وانەیەکی تاک بکە لە هەمان ستووندا بۆ هاوجووتکردنی «${bidiName(cell.subjects[1].name)}» لەگەڵی`
     )
     return false
   }
@@ -1435,7 +1537,7 @@ const unpairCell = (rowIndex, gradeId) => {
   const dayLabel = rows[emptyRowIdx]?.day_name
     ? `${rows[emptyRowIdx].day_name} (${rows[emptyRowIdx].formatted_date || ''})`
     : `ڕۆژی ${toKurdishDigits(emptyRowIdx + 1)}`
-  toast.success(`وانەی «${movedSubjects[0].name}» لە هاوجووتی لێککرایەوە و گواسترایەوە بۆ ${dayLabel}`)
+  toast.success(`وانەی «${bidiName(movedSubjects[0].name)}» لە هاوجووتی لێککرایەوە و گواسترایەوە بۆ ${bidiName(dayLabel)}`)
   return true
 }
 
@@ -2049,6 +2151,7 @@ const saveSchedule = async (options = {}) => {
       activeScheduleId.value = data.schedule.id
       if (!silent) toast.success(data.message)
     }
+    captureSnapshot()
   } catch (err) {
     toast.error(err.response?.data?.message || 'هەڵە لە پاشەکەوتکردندا')
   } finally {
@@ -2131,6 +2234,7 @@ const loadSchedule = (sched) => {
   stats.value = null
   showConfigPanel.value = false
   selectedCells.value = []
+  captureSnapshot()
 }
 
 // Start fresh schedule
@@ -2163,6 +2267,7 @@ const startNewSchedule = () => {
   warnings.value = []
   stats.value = null
   showConfigPanel.value = true
+  savedSnapshot.value = null
   activeTab.value = 'dates'
 }
 
@@ -3949,10 +4054,20 @@ const downloadEnvelopeCoversWord = async () => {
 
           <div class="flex flex-wrap items-center gap-2">
             <button
+              v-if="hasUnsavedChanges"
               type="button"
               :disabled="isSaving"
+              @click="revertChanges"
+              class="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-bold text-amber-800 shadow-xs transition hover:bg-amber-100 disabled:opacity-50"
+            >
+              ↩️ گەڕاندنەوەی گۆڕانکارییەکان
+            </button>
+            <button
+              type="button"
+              :disabled="isSaving || !hasUnsavedChanges"
+              :title="!hasUnsavedChanges ? 'هیچ گۆڕانکارییەک نییە' : ''"
               @click="saveSchedule"
-              class="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+              class="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {{ isSaving ? 'پاشەکەوت دەکرێت...' : activeScheduleId ? '💾 نوێکردنەوەی پاشەکەوت' : '💾 پاشەکەوتکردنی خشتە' }}
             </button>
@@ -4717,10 +4832,20 @@ const downloadEnvelopeCoversWord = async () => {
 
             <div class="flex flex-wrap items-center gap-2">
               <button
+                v-if="hasUnsavedChanges"
                 type="button"
                 :disabled="isSaving"
+                @click="revertChanges"
+                class="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-bold text-amber-800 shadow-xs transition hover:bg-amber-100 disabled:opacity-50"
+              >
+                ↩️ گەڕاندنەوەی گۆڕانکارییەکان
+              </button>
+              <button
+                type="button"
+                :disabled="isSaving || !hasUnsavedChanges"
+                :title="!hasUnsavedChanges ? 'هیچ گۆڕانکارییەک نییە' : ''"
                 @click="saveSchedule"
-                class="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                class="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {{ isSaving ? 'پاشەکەوت دەکرێت...' : '💾 پاشەکەوتکردن' }}
               </button>
@@ -4951,10 +5076,20 @@ const downloadEnvelopeCoversWord = async () => {
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                   <button
+                    v-if="hasUnsavedChanges"
                     type="button"
                     :disabled="isSaving"
+                    @click="revertChanges"
+                    class="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-sm font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    ↩️ گەڕاندنەوە
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="isSaving || !hasUnsavedChanges"
+                    :title="!hasUnsavedChanges ? 'هیچ گۆڕانکارییەک نییە' : ''"
                     @click="saveSchedule"
-                    class="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-sm font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                    class="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-sm font-bold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {{ isSaving ? 'پاشەکەوت دەکرێت...' : '💾 پاشەکەوتکردن' }}
                   </button>
