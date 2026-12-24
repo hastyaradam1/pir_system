@@ -2,7 +2,7 @@
 import Layout from '@/layouts/AppLayout.vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
 import axios from 'axios'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { route } from 'ziggy-js'
 import { toast } from 'vue3-toastify'
 import 'vue3-toastify/dist/index.css'
@@ -73,6 +73,114 @@ const showFlashMessages = (flash) => {
   if (flash?.error) toast.error(flash.error)
 }
 
+const daysStripRef = ref(null)
+const canScrollDaysStart = ref(false)
+const canScrollDaysEnd = ref(false)
+let isDraggingDays = false
+let daysDragStartX = 0
+let daysDragStartScrollLeft = 0
+let daysDidDrag = false
+let daysResizeObserver = null
+let daysScrollRafId = null
+
+const updateDaysScrollState = () => {
+  const el = daysStripRef.value
+  if (!el) {
+    if (canScrollDaysStart.value) canScrollDaysStart.value = false
+    if (canScrollDaysEnd.value) canScrollDaysEnd.value = false
+    return
+  }
+
+  const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth)
+  const nextStart = maxScroll > 2 && Math.abs(el.scrollLeft) > 2
+  const nextEnd = maxScroll > 2 && Math.abs(el.scrollLeft) < maxScroll - 2
+
+  if (canScrollDaysStart.value !== nextStart) canScrollDaysStart.value = nextStart
+  if (canScrollDaysEnd.value !== nextEnd) canScrollDaysEnd.value = nextEnd
+}
+
+const scheduleDaysScrollStateUpdate = () => {
+  if (daysScrollRafId !== null) return
+  daysScrollRafId = requestAnimationFrame(() => {
+    daysScrollRafId = null
+    updateDaysScrollState()
+  })
+}
+
+const scrollDaysBy = (direction) => {
+  const el = daysStripRef.value
+  if (!el) return
+  const step = Math.max(220, Math.round(el.clientWidth * 0.6))
+  // In RTL: direction 'end' moves left (negative scrollLeft delta), 'start' moves right (positive)
+  const delta = direction === 'end' ? -step : step
+  el.scrollBy({ left: delta, behavior: 'smooth' })
+}
+
+const onDaysStripWheel = (event) => {
+  const el = daysStripRef.value
+  if (!el) return
+  if (el.scrollWidth <= el.clientWidth + 2) return
+  if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+    event.preventDefault()
+    // In RTL, scrolling wheel down moves forward along the strip (to the left)
+    el.scrollLeft -= event.deltaY
+    scheduleDaysScrollStateUpdate()
+  }
+}
+
+const onDaysPointerDown = (event) => {
+  if (event.pointerType !== 'mouse' || event.button !== 0) return
+  const el = daysStripRef.value
+  if (!el || el.scrollWidth <= el.clientWidth + 2) return
+  isDraggingDays = true
+  daysDidDrag = false
+  daysDragStartX = event.clientX
+  daysDragStartScrollLeft = el.scrollLeft
+  el.classList.add('is-dragging')
+}
+
+const onDaysPointerMove = (event) => {
+  if (!isDraggingDays) return
+  const el = daysStripRef.value
+  if (!el) return
+  const dx = event.clientX - daysDragStartX
+  if (!daysDidDrag && Math.abs(dx) > 5) {
+    daysDidDrag = true
+    el.setPointerCapture?.(event.pointerId)
+  }
+  if (daysDidDrag) {
+    el.scrollLeft = daysDragStartScrollLeft - dx
+  }
+}
+
+const onDaysPointerUp = (event) => {
+  if (!isDraggingDays) return
+  isDraggingDays = false
+  const el = daysStripRef.value
+  if (el) {
+    el.classList.remove('is-dragging')
+    if (event?.pointerId !== undefined && el.hasPointerCapture?.(event.pointerId)) {
+      el.releasePointerCapture(event.pointerId)
+    }
+  }
+  if (daysDidDrag) {
+    scheduleDaysScrollStateUpdate()
+    setTimeout(() => {
+      daysDidDrag = false
+    }, 0)
+  }
+}
+
+const onDayClick = (date) => {
+  if (daysDidDrag) return
+  changeScheduleOrDate(props.selectedScheduleId, date)
+}
+
+watch(localExamDays, async () => {
+  await nextTick()
+  updateDaysScrollState()
+})
+
 onMounted(() => {
   showFlashMessages(page.props.flash)
   if (typeof window !== 'undefined' && window.innerWidth < 768) {
@@ -84,6 +192,38 @@ onMounted(() => {
       }
     })
     collapsedRooms.value = initialCollapsed
+  }
+
+  nextTick(() => {
+    updateDaysScrollState()
+    const el = daysStripRef.value
+    if (el) {
+      const activeBtn = el.querySelector('[data-active-day="true"]')
+      if (activeBtn) {
+        activeBtn.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' })
+      }
+      if (typeof ResizeObserver !== 'undefined') {
+        daysResizeObserver = new ResizeObserver(() => updateDaysScrollState())
+        daysResizeObserver.observe(el)
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', updateDaysScrollState)
+    }
+  })
+})
+
+onBeforeUnmount(() => {
+  if (daysScrollRafId !== null) {
+    cancelAnimationFrame(daysScrollRafId)
+    daysScrollRafId = null
+  }
+  if (daysResizeObserver) {
+    daysResizeObserver.disconnect()
+    daysResizeObserver = null
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', updateDaysScrollState)
   }
 })
 
@@ -200,8 +340,20 @@ const getOccupiedSeats = (seatMap) => {
 
 const getSeatLabel = (row, col) => `${String.fromCharCode(64 + row)}${col}`
 
+const seatMapIndexCache = new WeakMap()
+
 const getSeat = (seatMap, row, col) => {
-  return seatMap.find(seat => seat.row === row && seat.column === col)
+  if (!seatMap) return undefined
+  let index = seatMapIndexCache.get(seatMap)
+  if (!index) {
+    index = new Map()
+    for (let i = 0; i < seatMap.length; i++) {
+      const seat = seatMap[i]
+      index.set(`${seat.row}:${seat.column}`, seat)
+    }
+    seatMapIndexCache.set(seatMap, index)
+  }
+  return index.get(`${row}:${col}`)
 }
 
 const formatTime = (time24) => {
@@ -809,42 +961,81 @@ const getSeatBoxStyle = (student) => {
           </button>
         </div>
 
-        <!-- Exam Day Pills (Always Visible & Swipeable on Mobile) -->
+        <!-- Exam Day Pills (Swipeable on Mobile, Arrows + Wheel + Drag + Scrollbar on Desktop) -->
         <div v-if="localExamDays.length > 0" class="w-full min-w-0">
-          <div class="mb-2 flex items-center justify-between">
+          <div class="mb-2 flex items-center justify-between gap-2">
             <span class="text-xs font-bold text-slate-600 sm:text-sm">ڕۆژەکانی خشتە:</span>
             <span class="text-[11px] text-slate-400 md:hidden">بۆ لایەکان ڕابکێشە ←</span>
-          </div>
-          <div class="no-scrollbar flex w-full max-w-full snap-x snap-mandatory gap-2 overflow-x-auto pb-1">
-            <button
-              v-for="day in localExamDays"
-              :key="day.date"
-              type="button"
-              @click="changeScheduleOrDate(selectedScheduleId, day.date)"
-              class="touch-manipulation snap-start flex-shrink-0 rounded-xl border px-3.5 py-2 text-right transition-all sm:px-4 sm:py-2.5"
-              :class="day.date === selectedDate
-                ? 'border-[#1e3a5f] bg-[#1e3a5f] text-white shadow-sm'
-                : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-300 hover:bg-slate-100'"
-            >
-              <div class="flex items-center justify-between gap-2.5">
-                <span class="text-xs font-bold sm:text-sm">{{ day.day_name }} — {{ day.formatted_date }}</span>
-                <span
-                  v-if="day.absence_count > 0"
-                  class="rounded-full px-2 py-0.5 text-[11px] font-extrabold"
-                  :class="day.date === selectedDate
-                    ? 'bg-red-500 text-white'
-                    : 'bg-red-100 text-red-700'"
-                >
-                  {{ day.absence_count }}
-                </span>
-              </div>
-              <div
-                class="mt-0.5 max-w-[190px] truncate text-[11px] sm:max-w-[230px] sm:text-xs"
-                :class="day.date === selectedDate ? 'text-slate-200' : 'text-slate-500'"
+            <div v-if="canScrollDaysStart || canScrollDaysEnd" class="hidden md:flex items-center gap-1.5">
+              <button
+                type="button"
+                @click="scrollDaysBy('start')"
+                :disabled="!canScrollDaysStart"
+                aria-label="ڕۆژەکانی پێشووتر"
+                title="ڕۆژەکانی پێشووتر"
+                class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:border-slate-300 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1e3a5f] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-35"
               >
-                {{ day.subjects_preview || 'بێ تاقیکردنەوە' }}
-              </div>
-            </button>
+                <svg class="h-4 w-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 5l5 5-5 5" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                @click="scrollDaysBy('end')"
+                :disabled="!canScrollDaysEnd"
+                aria-label="ڕۆژەکانی دواتر"
+                title="ڕۆژەکانی دواتر"
+                class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition hover:border-slate-300 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1e3a5f] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <svg class="h-4 w-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 5l-5 5 5 5" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="relative flex items-center">
+            <div
+              ref="daysStripRef"
+              @scroll.passive="scheduleDaysScrollStateUpdate"
+              @wheel="onDaysStripWheel"
+              @pointerdown="onDaysPointerDown"
+              @pointermove="onDaysPointerMove"
+              @pointerup="onDaysPointerUp"
+              @pointercancel="onDaysPointerUp"
+              @pointerleave="onDaysPointerUp"
+              class="days-strip-scroll flex w-full max-w-full gap-2 overflow-x-auto pb-2 select-none snap-x snap-mandatory md:snap-none md:cursor-grab"
+            >
+              <button
+                v-for="day in localExamDays"
+                :key="day.date"
+                type="button"
+                :data-active-day="day.date === selectedDate ? 'true' : 'false'"
+                @click="onDayClick(day.date)"
+                class="touch-manipulation snap-start flex-shrink-0 rounded-xl border px-3.5 py-2 text-right transition-all sm:px-4 sm:py-2.5"
+                :class="day.date === selectedDate
+                  ? 'border-[#1e3a5f] bg-[#1e3a5f] text-white shadow-sm'
+                  : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-300 hover:bg-slate-100'"
+              >
+                <div class="flex items-center justify-between gap-2.5">
+                  <span class="text-xs font-bold sm:text-sm">{{ day.day_name }} — {{ day.formatted_date }}</span>
+                  <span
+                    v-if="day.absence_count > 0"
+                    class="rounded-full px-2 py-0.5 text-[11px] font-extrabold"
+                    :class="day.date === selectedDate
+                      ? 'bg-red-500 text-white'
+                      : 'bg-red-100 text-red-700'"
+                  >
+                    {{ day.absence_count }}
+                  </span>
+                </div>
+                <div
+                  class="mt-0.5 max-w-[190px] truncate text-[11px] sm:max-w-[230px] sm:text-xs"
+                  :class="day.date === selectedDate ? 'text-slate-200' : 'text-slate-500'"
+                >
+                  {{ day.subjects_preview || 'بێ تاقیکردنەوە' }}
+                </div>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1907,6 +2098,51 @@ const getSeatBoxStyle = (student) => {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+.days-strip-scroll {
+  -webkit-overflow-scrolling: touch;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.days-strip-scroll.is-dragging {
+  cursor: grabbing;
+  scroll-behavior: auto;
+}
+
+.days-strip-scroll.is-dragging > button {
+  pointer-events: none;
+}
+
+.days-strip-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .days-strip-scroll {
+    -ms-overflow-style: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+  }
+
+  .days-strip-scroll::-webkit-scrollbar {
+    display: block;
+    height: 6px;
+  }
+
+  .days-strip-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .days-strip-scroll::-webkit-scrollbar-thumb {
+    background-color: #cbd5e1;
+    border-radius: 9999px;
+  }
+
+  .days-strip-scroll::-webkit-scrollbar-thumb:hover {
+    background-color: #94a3b8;
+  }
 }
 
 @media (max-width: 640px) {
