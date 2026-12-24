@@ -339,6 +339,19 @@ class ExamScheduleController extends Controller
 
     public function printStudentAbsenceLog(Request $request, ExamSchedule $examSchedule)
     {
+        if ($examSchedule->isPractical()) {
+            $timeFilter = $request->query('time');
+            $groups = $this->proctoringGenerator->buildPracticalStudentAbsenceLogs(
+                $examSchedule->schedule_data ?? [],
+                is_string($timeFilter) && $timeFilter !== '' ? $timeFilter : null
+            );
+
+            return view('print.exam_practical_student_absence_log_print', [
+                'schedule' => $examSchedule,
+                'groups' => $groups,
+            ]);
+        }
+
         $slotId = $request->query('slot');
         $pages = $this->proctoringGenerator->buildBookletLogs(
             $examSchedule->schedule_data ?? [],

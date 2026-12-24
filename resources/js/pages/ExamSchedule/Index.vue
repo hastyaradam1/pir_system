@@ -3965,6 +3965,51 @@ const downloadStudentAbsenceLogWord = async (slotId = null) => {
   window.location.href = route('exam-schedule.student-absence-log.word', params)
 }
 
+// ==================== PRACTICAL STUDENT ABSENCE LOG (بەپێی کات) ====================
+const practicalAbsenceTimeSlots = computed(() => {
+  const rows = scheduleData.value?.rows || []
+  const order = []
+  for (const t of scheduleData.value?.practical_time_slots || []) {
+    const clean = String(t || '').trim()
+    if (clean && !order.includes(clean)) order.push(clean)
+  }
+  const daySets = {}
+  const sessionCounts = {}
+  for (const row of rows) {
+    const date = String(row?.date || '')
+    for (const cell of Object.values(row?.cells || {})) {
+      if (!cell || !cell.subject_name) continue
+      const t = String(cell.time || '').trim()
+      if (!t) continue
+      if (!order.includes(t)) order.push(t)
+      if (!daySets[t]) daySets[t] = new Set()
+      daySets[t].add(date)
+      sessionCounts[t] = (sessionCounts[t] || 0) + 1
+    }
+  }
+  return order
+    .filter((t) => daySets[t] && daySets[t].size > 0)
+    .map((t) => ({
+      time: t,
+      time_display: toKurdishDigits(t),
+      days_count: daySets[t].size,
+      total_pages: daySets[t].size + 1,
+      sessions_count: sessionCounts[t] || 0,
+    }))
+})
+
+const openPracticalAbsenceLogPrint = async (time = null) => {
+  if (isPracticalProctoring.value) {
+    syncProctoringOverrides()
+  }
+  await saveSchedule({ silent: true })
+  if (!activeScheduleId.value) return
+  const params = time
+    ? { examSchedule: activeScheduleId.value, time }
+    : activeScheduleId.value
+  window.open(route('exam-schedule.student-absence-log.print', params), '_blank')
+}
+
 // ==================== SECTOR COVERS (بەرگی کەرتەکان) ====================
 const openSectorCoversPrint = async (slotId = null) => {
   if (!proctoringData.value?.tables?.length) {
@@ -5865,7 +5910,7 @@ const downloadEnvelopeCoversWord = async () => {
               activeOutputTab === 'logs' ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800',
             ]"
           >
-            {{ toKurdishDigits(5) }} تۆمار
+            {{ toKurdishDigits(isPracticalMode ? 1 : 5) }} تۆمار
           </span>
         </button>
       </div>
@@ -7473,6 +7518,80 @@ const downloadEnvelopeCoversWord = async () => {
 
       <!-- ==================== LOGS & RECORDS TAB (تۆمارەکان) ==================== -->
       <div v-if="scheduleData && activeOutputTab === 'logs'" class="space-y-5">
+        <!-- PRACTICAL EXAMS: ONLY Student Absence Register (تۆماری نەهاتنی خوێندکاران) by Time Slot -->
+        <template v-if="isPracticalMode">
+          <div class="overflow-hidden rounded-2xl border-2 border-emerald-200 bg-emerald-50/40 shadow-md">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-200 bg-gradient-to-l from-emerald-800 via-green-800 to-slate-900 px-5 py-4 text-white">
+              <div class="flex items-center gap-3">
+                <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-xl">📌</span>
+                <div>
+                  <h2 class="text-lg font-extrabold md:text-xl">تۆماری نەهاتنی خوێندکاران (پراکتیکی)</h2>
+                  <p class="mt-0.5 text-sm text-emerald-100 md:text-base">
+                    بەرگی فەرمی + پەڕەی ڕۆژانەی A4 درێژی بە تاقیگەکان، تاقیکردنەوە، قۆناغ و گروپ، م.چاودێر، خوێندکاری نەهاتوو و واژۆی وەرگر — بەپێی کات
+                  </p>
+                </div>
+              </div>
+              <span
+                class="rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-sm font-bold text-emerald-50"
+              >
+                {{ isPracticalProctoring ? 'ناوی م.چاودێر لە خشتەی چاودێری دەخوێنرێتەوە ✓' : 'بەبێ خشتەی چاودێری خانەی م.چاودێر بەتاڵ دەبێت' }}
+              </span>
+            </div>
+
+            <div v-if="practicalAbsenceTimeSlots.length > 0" class="space-y-3 p-5">
+              <!-- All Time Slots Together -->
+              <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-white p-4">
+                <div>
+                  <div class="text-base font-extrabold text-slate-900">
+                    هەموو کاتەکان بەیەکەوە ({{ toKurdishDigits(practicalAbsenceTimeSlots.length) }} کات — {{ toKurdishDigits(practicalAbsenceTimeSlots.reduce((acc, s) => acc + s.total_pages, 0)) }} پەڕە لەگەڵ بەرگ)
+                  </div>
+                  <div class="mt-0.5 text-sm text-slate-600">
+                    هەر کاتێک بەرگێکی سەربەخۆ + پەڕەیەک بۆ هەر ڕۆژێکی تاقیکردنەوەکە
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  :disabled="isSaving"
+                  @click="openPracticalAbsenceLogPrint(null)"
+                  class="rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50 md:text-base"
+                >
+                  🖨️ پرێنتکردنی هەموو کاتەکان
+                </button>
+              </div>
+
+              <!-- Individual Time Slot Cards -->
+              <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div
+                  v-for="slot in practicalAbsenceTimeSlots"
+                  :key="'prac-abs-' + slot.time"
+                  class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-2xs"
+                >
+                  <div>
+                    <div class="text-base font-extrabold text-slate-900">🕒 کاتژمێر ( {{ slot.time_display }} )</div>
+                    <div class="mt-0.5 text-sm text-slate-600">
+                      بەرگ + {{ toKurdishDigits(slot.days_count) }} ڕۆژ ({{ toKurdishDigits(slot.total_pages) }} پەڕە)
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    :disabled="isSaving"
+                    @click="openPracticalAbsenceLogPrint(slot.time)"
+                    class="rounded-xl bg-[#1e3a5f] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#162d4a] disabled:opacity-50"
+                  >
+                    🖨️ پرێنت
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div v-else class="bg-white p-5 text-center text-base font-semibold text-slate-600">
+              هیچ تاقیکردنەوەیەکی پراکتیکی لە خشتەکەدا نییە.
+            </div>
+          </div>
+        </template>
+
+        <!-- THEORY EXAMS: Full Suite of Logs & Covers -->
+        <template v-else>
         <!-- 1. Proctor Booklet Handover Log (تۆماری پێدان و وەرگرتنەوەی دەفتەر لە م.چاودێر) -->
         <div class="overflow-hidden rounded-2xl border-2 border-indigo-200 bg-indigo-50/50 shadow-md">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-200 bg-indigo-900 px-5 py-4 text-white">
@@ -8086,6 +8205,7 @@ const downloadEnvelopeCoversWord = async () => {
             </div>
           </div>
         </div>
+        </template>
       </div>
     </div>
 

@@ -2485,4 +2485,263 @@ class ProctoringScheduleGeneratorService
         if (str_contains($text, 'پێنجەم') || preg_match('/\b5\b|٥/u', $text)) return 5;
         return 0;
     }
+
+    /**
+     * Build Practical Student Absence Logs grouped by exam time slot.
+     * Each time group contains: time, time_display, days[] (each with rows ordered by lab).
+     */
+    public function buildPracticalStudentAbsenceLogs(array $scheduleData, ?string $timeFilter = null): array
+    {
+        $columns = $scheduleData['columns'] ?? [];
+        $rows = $scheduleData['rows'] ?? [];
+        if (empty($rows) || empty($columns)) {
+            return [];
+        }
+
+        // Index columns by col_key
+        $colByKey = [];
+        $gradeGroupCounts = [];
+        foreach ($columns as $col) {
+            $ck = (string) ($col['col_key'] ?? (($col['grade_id'] ?? '') . '_' . ($col['group'] ?? 'A')));
+            $colByKey[$ck] = $col;
+            $gId = (int) ($col['grade_id'] ?? 0);
+            $gradeGroupCounts[$gId] = ($gradeGroupCounts[$gId] ?? 0) + 1;
+        }
+
+        // Build proctor lookup from proctoring_data if generated: [date][col_key] => proctor_name
+        $proctorByDateCol = [];
+        $proctoring = $scheduleData['proctoring'] ?? null;
+        if (is_array($proctoring) && !empty($proctoring['rows'])) {
+            foreach ($proctoring['rows'] as $pRow) {
+                $pDate = (string) ($pRow['date'] ?? '');
+                if ($pDate === '') {
+                    continue;
+                }
+                foreach ($pRow['cells'] ?? [] as $ck => $pCell) {
+                    if (!is_array($pCell)) {
+                        continue;
+                    }
+                    $pName = trim((string) ($pCell['proctor_name'] ?? ''));
+                    if ($pName !== '') {
+                        $proctorByDateCol[$pDate][(string) $ck] = $pName;
+                    }
+                }
+            }
+        }
+
+        // Ordered labs (so rows appear Lab 1, Lab 2, ..., Hall 1)
+        $labOrder = [];
+        foreach ($scheduleData['practical_labs'] ?? [] as $labName) {
+            $clean = trim((string) $labName);
+            if ($clean !== '' && !isset($labOrder[mb_strtolower($clean)])) {
+                $labOrder[mb_strtolower($clean)] = count($labOrder);
+            }
+        }
+
+        // Collect all time slots in order
+        $timeOrder = [];
+        foreach ($scheduleData['practical_time_slots'] ?? [] as $t) {
+            $cleanT = trim((string) $t);
+            if ($cleanT !== '' && !in_array($cleanT, $timeOrder, true)) {
+                $timeOrder[] = $cleanT;
+            }
+        }
+        foreach ($rows as $row) {
+            foreach ($row['cells'] ?? [] as $cell) {
+                if (!is_array($cell) || empty($cell['subject_name'])) {
+                    continue;
+                }
+                $cleanT = trim((string) ($cell['time'] ?? ''));
+                if ($cleanT !== '' && !in_array($cleanT, $timeOrder, true)) {
+                    $timeOrder[] = $cleanT;
+                }
+            }
+        }
+
+        $filterNormalized = $timeFilter !== null ? trim($timeFilter) : '';
+        $groups = [];
+
+        foreach ($timeOrder as $time) {
+            if ($filterNormalized !== '' && $time !== $filterNormalized) {
+                continue;
+            }
+
+            $days = [];
+
+            foreach ($rows as $row) {
+                $date = (string) ($row['date'] ?? '');
+                $cells = $row['cells'] ?? [];
+                if ($date === '' || empty($cells)) {
+                    continue;
+                }
+
+                // Group exams at this (date, time) by (lab_key, subject_norm)
+                $buckets = [];
+                foreach ($columns as $col) {
+                    $ck = (string) ($col['col_key'] ?? (($col['grade_id'] ?? '') . '_' . ($col['group'] ?? 'A')));
+                    $cell = $cells[$ck] ?? null;
+                    if (!is_array($cell) || empty($cell['subject_name'])) {
+                        continue;
+                    }
+                    $cellTime = trim((string) ($cell['time'] ?? ''));
+                    if ($cellTime !== $time) {
+                        continue;
+                    }
+
+                    $labRaw = trim((string) ($cell['lab'] ?? ''));
+                    $labKey = mb_strtolower($labRaw !== '' ? $labRaw : ('col:' . $ck));
+                    $subject = trim((string) ($cell['subject_name'] ?? ''));
+                    $subKey = mb_strtolower($subject);
+                    $bucketKey = $labKey . '||' . $subKey;
+
+                    if (!isset($buckets[$bucketKey])) {
+                        $buckets[$bucketKey] = [
+                            'lab_raw' => $labRaw,
+                            'lab_key' => $labKey,
+                            'lab_display' => $this->formatPracticalLabName($labRaw),
+                            'subject' => $subject,
+                            'cols' => [],
+                            'proctors' => [],
+                            'order' => $this->practicalLabSortKey($labRaw, $labOrder),
+                        ];
+                    }
+
+                    $buckets[$bucketKey]['cols'][] = $col;
+
+                    $proctorName = $proctorByDateCol[$date][$ck] ?? '';
+                    if ($proctorName !== '' && !in_array($proctorName, $buckets[$bucketKey]['proctors'], true)) {
+                        $buckets[$bucketKey]['proctors'][] = $proctorName;
+                    }
+                }
+
+                if (empty($buckets)) {
+                    continue;
+                }
+
+                usort($buckets, function ($a, $b) {
+                    if ($a['order'] !== $b['order']) {
+                        return $a['order'] <=> $b['order'];
+                    }
+                    return strcmp($a['lab_raw'], $b['lab_raw']);
+                });
+
+                $dayRows = [];
+                foreach ($buckets as $b) {
+                    $dayRows[] = [
+                        'lab_display' => $b['lab_display'],
+                        'subject' => $b['subject'],
+                        'stage_group_lines' => $this->formatPracticalStageGroupLines($b['cols'], $gradeGroupCounts),
+                        'proctor_name' => implode(' + ', $b['proctors']),
+                    ];
+                }
+
+                $formattedDate = $row['full_formatted_date'] ?? $row['formatted_date'] ?? $date;
+                // Format YYYY-MM-DD to D/M/YYYY in Kurdish digits if available
+                if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $dm)) {
+                    $formattedDate = $this->toKurdishDigits(((int) $dm[3]) . '/' . ((int) $dm[2]) . '/' . $dm[1]);
+                } else {
+                    $formattedDate = $this->toKurdishDigits((string) $formattedDate);
+                }
+
+                $days[] = [
+                    'date' => $date,
+                    'day_name' => $row['day_name'] ?? '',
+                    'formatted_date' => $formattedDate,
+                    'rows' => $dayRows,
+                ];
+            }
+
+            if (!empty($days)) {
+                $groups[] = [
+                    'time' => $time,
+                    'time_display' => $this->toKurdishDigits($time),
+                    'days' => $days,
+                ];
+            }
+        }
+
+        return $groups;
+    }
+
+    private function formatPracticalLabName(string $lab): string
+    {
+        $trimmed = trim($lab);
+        if ($trimmed === '') {
+            return '—';
+        }
+        if (preg_match('/^lab\s*(\d+)$/iu', $trimmed, $m)) {
+            return 'تاقیگەی ' . $this->toKurdishDigits($m[1]);
+        }
+        if (preg_match('/^hall\s*(\d+)$/iu', $trimmed, $m)) {
+            return 'هۆڵی ' . $this->toKurdishDigits($m[1]);
+        }
+        return $this->toKurdishDigits($trimmed);
+    }
+
+    private function practicalLabSortKey(string $lab, array $labOrder): int
+    {
+        $lower = mb_strtolower(trim($lab));
+        $isHall = (bool) preg_match('/^\s*hall\b|هۆڵ/iu', $lower);
+        if (isset($labOrder[$lower])) {
+            return ($isHall ? 1000 : 0) + $labOrder[$lower];
+        }
+        if (preg_match('/(\d+)/', $lower, $m)) {
+            return ($isHall ? 1000 : 0) + (int) $m[1];
+        }
+        return $isHall ? 2000 : 500;
+    }
+
+    private function formatPracticalStageGroupLines(array $cols, array $gradeGroupCounts): array
+    {
+        // Group by (prefix) so e.g. 1A and 1B become "1A,B", while 1Cyber and 1AI stay separate lines
+        $byPrefix = [];
+        foreach ($cols as $col) {
+            $rank = (int) ($col['stage_rank'] ?? $this->inferStageRank($col));
+            $rankStr = $rank > 0 ? (string) $rank : '';
+            $group = trim((string) ($col['group'] ?? ''));
+            $gId = (int) ($col['grade_id'] ?? 0);
+            $deptText = mb_strtolower(trim((string) (($col['department_label'] ?? '') . ' ' . ($col['header_title'] ?? '') . ' ' . ($col['stage_title'] ?? '') . ' ' . ($col['class_name'] ?? ''))));
+
+            $prefix = $rankStr;
+            $useGroup = true;
+
+            if (str_contains($deptText, 'ژیری') || preg_match('/\bai\b/i', $deptText)) {
+                $prefix = $rankStr . 'AI';
+                $useGroup = ($gradeGroupCounts[$gId] ?? 1) > 1;
+            } elseif (str_contains($deptText, 'سایبەر') || str_contains($deptText, 'cyber')) {
+                $prefix = $rankStr . 'Cyber';
+                $useGroup = ($gradeGroupCounts[$gId] ?? 1) > 1;
+            } elseif (str_contains($deptText, 'پڕۆگرام') || str_contains($deptText, 'پرۆگرام') || str_contains($deptText, 'program')) {
+                $prefix = $rankStr . 'PRO-';
+            } elseif (str_contains($deptText, 'نێت') || str_contains($deptText, 'net')) {
+                $prefix = $rankStr . 'NET-';
+            } elseif (str_contains($deptText, 'دیزاین') || str_contains($deptText, 'design')) {
+                $prefix = $rankStr . 'DES-';
+            } elseif (str_contains($deptText, 'وێب') || str_contains($deptText, 'web')) {
+                $prefix = $rankStr . 'WEB-';
+            }
+
+            if (!isset($byPrefix[$prefix])) {
+                $byPrefix[$prefix] = [
+                    'use_group' => $useGroup,
+                    'groups' => [],
+                ];
+            }
+
+            if ($useGroup && $group !== '' && !in_array($group, $byPrefix[$prefix]['groups'], true)) {
+                $byPrefix[$prefix]['groups'][] = $group;
+            }
+        }
+
+        $lines = [];
+        foreach ($byPrefix as $prefix => $info) {
+            if ($info['use_group'] && !empty($info['groups'])) {
+                $lines[] = $prefix . implode(',', $info['groups']);
+            } else {
+                $lines[] = rtrim($prefix, '-');
+            }
+        }
+
+        return !empty($lines) ? $lines : ['—'];
+    }
 }

@@ -13,10 +13,12 @@ const props = defineProps({
   schedules: { type: Array, default: () => [] },
   selectedScheduleId: { type: Number, default: null },
   selectedSchedule: { type: Object, default: null },
+  isPractical: { type: Boolean, default: false },
   examDays: { type: Array, default: () => [] },
   selectedDate: { type: String, default: '' },
   selectedDayInfo: { type: Object, default: () => ({}) },
   rooms: { type: Array, default: () => [] },
+  practicalSessions: { type: Array, default: () => [] },
   absentRecords: { type: Array, default: () => [] },
   stats: {
     type: Object,
@@ -33,6 +35,7 @@ const props = defineProps({
 const cloneData = (val) => JSON.parse(JSON.stringify(val ?? []))
 
 const localRooms = ref(cloneData(props.rooms))
+const localPracticalSessions = ref(cloneData(props.practicalSessions))
 const localAbsentRecords = ref(cloneData(props.absentRecords))
 const localStats = ref({ ...props.stats })
 const localExamDays = ref(cloneData(props.examDays))
@@ -44,6 +47,13 @@ watch(
   () => props.rooms,
   (val) => {
     if (pendingSaves === 0) localRooms.value = cloneData(val)
+  }
+)
+
+watch(
+  () => props.practicalSessions,
+  (val) => {
+    if (pendingSaves === 0) localPracticalSessions.value = cloneData(val)
   }
 )
 
@@ -185,13 +195,6 @@ onMounted(() => {
   showFlashMessages(page.props.flash)
   if (typeof window !== 'undefined' && window.innerWidth < 768) {
     viewMode.value = 'list'
-    const initialCollapsed = {}
-    props.rooms.forEach((room, index) => {
-      if (index > 0) {
-        initialCollapsed[room.id] = true
-      }
-    })
-    collapsedRooms.value = initialCollapsed
   }
 
   nextTick(() => {
@@ -259,36 +262,41 @@ const selectedRoomFilter = ref('all')
 const statusFilter = ref('all') // 'all' | 'absent_only' | 'exam_today'
 const studentSearch = ref('')
 const togglingStudentIds = ref(new Set())
-const collapsedRooms = ref({})
+const expandedRooms = ref({})
 
 const isRoomExpanded = (roomId) => {
   if (normalizedStudentSearch.value) return true
   if (selectedRoomFilter.value !== 'all') return true
-  return !collapsedRooms.value[roomId]
+  return Boolean(expandedRooms.value[roomId])
 }
 
 const toggleRoom = (roomId) => {
-  collapsedRooms.value = {
-    ...collapsedRooms.value,
-    [roomId]: !collapsedRooms.value[roomId]
+  expandedRooms.value = {
+    ...expandedRooms.value,
+    [roomId]: !expandedRooms.value[roomId]
   }
 }
 
 const expandAllRooms = () => {
-  collapsedRooms.value = {}
-}
-
-const collapseAllRooms = () => {
   const next = {}
   filteredRooms.value.forEach((room) => {
     next[room.id] = true
   })
-  collapsedRooms.value = next
+  expandedRooms.value = next
+}
+
+const collapseAllRooms = () => {
+  expandedRooms.value = {}
 }
 
 const allRoomsCollapsed = computed(() => {
   if (filteredRooms.value.length === 0) return false
   return filteredRooms.value.every((room) => !isRoomExpanded(room.id))
+})
+
+const allRoomsExpanded = computed(() => {
+  if (filteredRooms.value.length === 0) return false
+  return filteredRooms.value.every((room) => isRoomExpanded(room.id))
 })
 
 const getRoomSummary = (room) => {
@@ -397,12 +405,88 @@ const onDateInputChange = (event) => {
 
 const allTimes = computed(() => {
   const times = new Set()
-  localRooms.value.forEach(room => {
-    room.time_slots.forEach(slot => {
-      times.add(slot.time)
+  if (props.isPractical) {
+    localPracticalSessions.value.forEach(ps => {
+      if (ps.time) times.add(ps.time)
     })
-  })
+  } else {
+    localRooms.value.forEach(room => {
+      room.time_slots.forEach(slot => {
+        times.add(slot.time)
+      })
+    })
+  }
   return Array.from(times).sort()
+})
+
+const practicalLabOptions = computed(() => {
+  const seen = new Map()
+  localPracticalSessions.value.forEach((ps) => {
+    if (ps.lab_display && !seen.has(ps.lab_display)) {
+      seen.set(ps.lab_display, ps.lab_display)
+    }
+  })
+  return Array.from(seen.values())
+})
+
+const expandedSessions = ref({})
+
+const isSessionExpanded = (key) => {
+  if (normalizedStudentSearch.value) return true
+  if (selectedRoomFilter.value !== 'all') return true
+  return Boolean(expandedSessions.value[key])
+}
+
+const toggleSession = (key) => {
+  expandedSessions.value = {
+    ...expandedSessions.value,
+    [key]: !expandedSessions.value[key]
+  }
+}
+
+const expandAllSessions = () => {
+  const next = {}
+  filteredPracticalSessions.value.forEach((ps) => {
+    next[ps.session_key] = true
+  })
+  expandedSessions.value = next
+}
+
+const collapseAllSessions = () => {
+  expandedSessions.value = {}
+}
+
+const allSessionsCollapsed = computed(() => {
+  if (filteredPracticalSessions.value.length === 0) return false
+  return filteredPracticalSessions.value.every((ps) => !isSessionExpanded(ps.session_key))
+})
+
+const allSessionsExpanded = computed(() => {
+  if (filteredPracticalSessions.value.length === 0) return false
+  return filteredPracticalSessions.value.every((ps) => isSessionExpanded(ps.session_key))
+})
+
+const filteredPracticalSessions = computed(() => {
+  return localPracticalSessions.value
+    .filter((ps) => selectedTimeFilter.value === 'all' || ps.time === selectedTimeFilter.value)
+    .filter((ps) => selectedRoomFilter.value === 'all' || ps.lab_display === selectedRoomFilter.value)
+    .map((ps) => {
+      const students = (ps.students || []).filter((stu) => {
+        if (normalizedStudentSearch.value && !studentMatchesSearch(stu)) return false
+        if (statusFilter.value === 'absent_only' && !stu.absence) return false
+        return true
+      })
+      return {
+        ...ps,
+        filtered_students: students
+      }
+    })
+    .filter((ps) => {
+      if (normalizedStudentSearch.value || statusFilter.value === 'absent_only') {
+        return ps.filtered_students.length > 0
+      }
+      return true
+    })
 })
 
 const normalizeText = (text) => {
@@ -542,7 +626,7 @@ const getClassStats = (seatMap) => {
 
 const reloadAbsenceData = () => {
   router.reload({
-    only: ['rooms', 'absentRecords', 'stats', 'examDays'],
+    only: ['rooms', 'practicalSessions', 'absentRecords', 'stats', 'examDays', 'isPractical'],
     preserveScroll: true,
     showProgress: false,
     headers: {
@@ -594,6 +678,36 @@ const applyOptimisticStudentStatus = (studentId, nextStatus, context = {}) => {
         ts.present_count = Math.max(0, (ts.exam_student_count || 0) - abs - exc)
       }
     })
+  })
+
+  // 1b. Update matching student in localPracticalSessions
+  localPracticalSessions.value.forEach((ps) => {
+    let touched = false
+    ;(ps.students || []).forEach((st) => {
+      if (Number(st.id) === Number(studentId)) {
+        touched = true
+        if (nextStatus === 'present') {
+          st.absence = null
+        } else {
+          st.absence = {
+            id: absenceId ?? st.absence?.id ?? `temp-${studentId}`,
+            status: nextStatus,
+            note: note !== undefined ? note : (st.absence?.note ?? null)
+          }
+        }
+      }
+    })
+    if (touched) {
+      let abs = 0
+      let exc = 0
+      ;(ps.students || []).forEach((st) => {
+        if (st.absence?.status === 'absent') abs++
+        else if (st.absence?.status === 'excused') exc++
+      })
+      ps.absent_count = abs
+      ps.excused_count = exc
+      ps.present_count = Math.max(0, (ps.student_count || 0) - abs - exc)
+    }
   })
 
   // 2. Update localAbsentRecords
@@ -737,6 +851,89 @@ const quickSetStatus = async (room, slot, seat, targetStatus) => {
   }
 }
 
+const quickSetPracticalStatus = async (session, student, targetStatus) => {
+  if (!student) return
+  if (!props.selectedScheduleId) {
+    toast.error('تکایە سەرەتا خشتەیەکی تاقیکردنەوە هەڵبژێرە.')
+    return
+  }
+  if (togglingStudentIds.value.has(student.id)) return
+  togglingStudentIds.value.add(student.id)
+
+  const previousStatus = student.absence?.status || 'present'
+  const previousAbsence = student.absence ? { ...student.absence } : null
+  const nextStatus = previousStatus === targetStatus ? 'present' : targetStatus
+
+  const roomCtx = { id: null, name: session.lab_display }
+  const slotCtx = {
+    slot_id: session.time,
+    time: session.time,
+    sector_number: null,
+    sector_name: session.lab_display,
+    proctor_names: session.proctor_names || ''
+  }
+  const seatCtx = { row: null, column: null, seat_label: student.group ? `گروپ ${student.group}` : '—' }
+
+  applyOptimisticStudentStatus(student.id, nextStatus, {
+    room: roomCtx,
+    slot: slotCtx,
+    seat: seatCtx,
+    student,
+    note: nextStatus === 'present' ? null : (previousAbsence?.note ?? null)
+  })
+
+  pendingSaves++
+  if (syncTimer) clearTimeout(syncTimer)
+
+  try {
+    const response = await axios.post(route('exam-absence.save'), {
+      exam_schedule_id: props.selectedScheduleId,
+      exam_date: props.selectedDate,
+      student_id: student.id,
+      status: nextStatus,
+      note: nextStatus === 'present' ? '' : (previousAbsence?.note || ''),
+      exam_room_id: null,
+      slot_id: session.time,
+      exam_time: session.time,
+      sector_number: null,
+      sector_name: session.lab_display,
+      grade_id: student.class_id,
+      subject_name: session.subject_name,
+      proctor_names: session.proctor_names || '',
+      row_number: null,
+      column_number: null
+    })
+
+    if (nextStatus !== 'present' && response.data?.id) {
+      applyOptimisticStudentStatus(student.id, nextStatus, {
+        room: roomCtx,
+        slot: slotCtx,
+        seat: seatCtx,
+        student,
+        absenceId: response.data.id,
+        note: previousAbsence?.note ?? null
+      })
+    }
+  } catch (error) {
+    applyOptimisticStudentStatus(student.id, previousStatus, {
+      room: roomCtx,
+      slot: slotCtx,
+      seat: seatCtx,
+      student,
+      absenceId: previousAbsence?.id,
+      note: previousAbsence?.note
+    })
+    toast.error(error.response?.data?.message || 'هەڵەیەک ڕوویدا لە کاتی تۆمارکردندا.')
+    reloadAbsenceData()
+  } finally {
+    togglingStudentIds.value.delete(student.id)
+    pendingSaves = Math.max(0, pendingSaves - 1)
+    if (pendingSaves === 0) {
+      scheduleBackgroundSync()
+    }
+  }
+}
+
 const quickToggleStudent = (room, slot, seat) => {
   const student = seat?.student
   if (!student) return
@@ -823,8 +1020,8 @@ const getSeatBoxStyle = (student) => {
         </div>
 
         <div class="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
-          <!-- View Mode Toggle (List vs Seat Map) -->
-          <div class="grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:inline-flex">
+          <!-- View Mode Toggle (List vs Seat Map — Theory only) -->
+          <div v-if="!isPractical" class="grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:inline-flex">
             <button
               type="button"
               @click="viewMode = 'list'"
@@ -1055,7 +1252,7 @@ const getSeatBoxStyle = (student) => {
               >
                 <option v-if="schedules.length === 0" value="">هیچ خشتەیەک نییە</option>
                 <option v-for="sch in schedules" :key="sch.id" :value="sch.id">
-                  {{ sch.shift_label ? `[${sch.shift_label}] ` : '' }}{{ sch.title }} ({{ sch.start_date }} تا {{ sch.end_date }})
+                  [{{ sch.exam_type_label || (sch.exam_type === 'practical' ? 'پراکتیکی' : 'تیۆری') }}] {{ sch.shift_label ? `[${sch.shift_label}] ` : '' }}{{ sch.title }} ({{ sch.start_date }} تا {{ sch.end_date }})
                 </option>
               </select>
             </div>
@@ -1109,8 +1306,14 @@ const getSeatBoxStyle = (student) => {
                 v-model="selectedRoomFilter"
                 class="mobile-input w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-bold text-slate-800 outline-none focus:border-[#1e3a5f] focus:bg-white"
               >
-                <option value="all">هەموو ژوورەکان ({{ rooms.length }})</option>
-                <option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }}</option>
+                <template v-if="isPractical">
+                  <option value="all">هەموو تاقیگەکان ({{ practicalLabOptions.length }})</option>
+                  <option v-for="lab in practicalLabOptions" :key="lab" :value="lab">{{ lab }}</option>
+                </template>
+                <template v-else>
+                  <option value="all">هەموو ژوورەکان ({{ rooms.length }})</option>
+                  <option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }}</option>
+                </template>
               </select>
 
               <select
@@ -1193,6 +1396,154 @@ const getSeatBoxStyle = (student) => {
         </div>
       </div>
 
+      <!-- ==================== PRACTICAL LAB ABSENCE VIEW ==================== -->
+      <template v-if="isPractical">
+        <div v-if="filteredPracticalSessions.length === 0" class="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center">
+          <div class="text-xl font-bold text-slate-700">هیچ تاقیگە یان خوێندکارێک نەدۆزرایەوە</div>
+          <p class="mt-2 text-base text-slate-500">
+            {{ studentSearch ? 'هیچ خوێندکارێک لەگەڵ گەڕانی ئێستا ناگونجێت.' : 'بۆ ئەم بەروارە و کاتە هیچ تاقیکردنەوەیەکی پراکتیکی نییە.' }}
+          </p>
+        </div>
+
+        <div v-else class="space-y-4 sm:space-y-5">
+          <!-- Quick Expand/Collapse All Bar (Practical Labs) -->
+          <div
+            v-if="filteredPracticalSessions.length > 1"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs"
+          >
+            <span class="text-xs font-bold text-slate-600 sm:text-sm">
+              تاقیگەکان ({{ filteredPracticalSessions.length }}) — کلیک لەسەر ناوی هەر تاقیگەیەک بکە بۆ کردنەوە یان داخستن
+            </span>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                @click="expandAllSessions"
+                :disabled="allSessionsExpanded"
+                class="touch-manipulation rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-45"
+              >
+                کردنەوەی هەموویان
+              </button>
+              <button
+                type="button"
+                @click="collapseAllSessions"
+                :disabled="allSessionsCollapsed"
+                class="touch-manipulation rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-45"
+              >
+                داخستنی هەموویان
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-for="session in filteredPracticalSessions"
+            :key="session.session_key"
+            class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+          >
+            <!-- Collapsible Practical Lab Header -->
+            <button
+              type="button"
+              @click="toggleSession(session.session_key)"
+              class="flex w-full flex-col gap-2.5 border-b border-slate-200 bg-gradient-to-l from-slate-50 to-white px-4 py-3.5 text-right transition hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between sm:px-6"
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center rounded-xl bg-[#1e3a5f] px-3 py-1.5 text-sm font-extrabold text-white">
+                  {{ session.lab_display }}
+                </span>
+                <span class="inline-flex items-center rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-extrabold text-blue-800 sm:text-sm">
+                  🕒 {{ session.time_display }}
+                </span>
+                <span class="text-base font-extrabold text-slate-900 sm:text-lg" dir="ltr">
+                  {{ session.subject_name }}
+                </span>
+                <span v-if="session.stage_label" class="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800 sm:text-sm">
+                  {{ session.stage_label }}
+                </span>
+                <span v-if="session.proctor_names" class="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 sm:text-sm">
+                  م.چاودێر: {{ session.proctor_names }}
+                </span>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">
+                  کۆ: {{ session.student_count }}
+                </span>
+                <span class="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700">
+                  ئامادە: {{ session.present_count }}
+                </span>
+                <span v-if="session.absent_count > 0" class="rounded-lg bg-red-100 px-2.5 py-1 text-xs font-extrabold text-red-700">
+                  نەهاتوو: {{ session.absent_count }}
+                </span>
+                <span v-if="session.excused_count > 0" class="rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-amber-800">
+                  مۆڵەت: {{ session.excused_count }}
+                </span>
+                <span class="mr-1 text-sm font-bold text-slate-400">
+                  {{ isSessionExpanded(session.session_key) ? '▲' : '▼' }}
+                </span>
+              </div>
+            </button>
+
+            <!-- Students List inside Lab -->
+            <div v-if="isSessionExpanded(session.session_key)" class="p-3 sm:p-4">
+              <div v-if="session.filtered_students.length === 0" class="py-6 text-center text-sm font-semibold text-slate-500">
+                هیچ خوێندکارێک بۆ ئەم تاقیگە/گروپە نەدۆزرایەوە.
+              </div>
+              <div v-else class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <div
+                  v-for="stu in session.filtered_students"
+                  :key="stu.id"
+                  class="flex items-center justify-between gap-2 rounded-xl border p-3 transition"
+                  :class="[
+                    stu.absence?.status === 'absent'
+                      ? 'border-red-400 bg-red-50/80'
+                      : stu.absence?.status === 'excused'
+                        ? 'border-amber-400 bg-amber-50/80'
+                        : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
+                  ]"
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate text-sm font-extrabold text-slate-900">
+                      {{ stu.name }}
+                    </div>
+                    <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500">
+                      <span v-if="stu.class_name">{{ stu.class_name }}</span>
+                      <span v-if="stu.group" class="rounded bg-white px-1.5 py-0.5 font-bold text-slate-700 border border-slate-200">
+                        {{ stu.group }}
+                      </span>
+                    </div>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      :disabled="togglingStudentIds.has(stu.id)"
+                      @click="quickSetPracticalStatus(session, stu, 'absent')"
+                      class="touch-manipulation rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition disabled:opacity-50"
+                      :class="stu.absence?.status === 'absent'
+                        ? 'bg-red-600 text-white shadow-sm'
+                        : 'border border-red-200 bg-white text-red-700 hover:bg-red-50'"
+                    >
+                      {{ stu.absence?.status === 'absent' ? 'نەهاتوو ✓' : 'نەهاتوو' }}
+                    </button>
+                    <button
+                      type="button"
+                      :disabled="togglingStudentIds.has(stu.id)"
+                      @click="quickSetPracticalStatus(session, stu, 'excused')"
+                      class="touch-manipulation rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition disabled:opacity-50"
+                      :class="stu.absence?.status === 'excused'
+                        ? 'bg-amber-500 text-white shadow-sm'
+                        : 'border border-amber-200 bg-white text-amber-800 hover:bg-amber-50'"
+                    >
+                      {{ stu.absence?.status === 'excused' ? 'مۆڵەت ✓' : 'مۆڵەت' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- ==================== THEORY ROOMS & SEAT MAP VIEW ==================== -->
+      <template v-else>
       <!-- Empty State -->
       <div v-if="filteredRooms.length === 0" class="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center">
         <div class="text-xl font-bold text-slate-700">هیچ ژوور یان خوێندکارێک نەدۆزرایەوە</div>
@@ -1215,7 +1566,7 @@ const getSeatBoxStyle = (student) => {
             <button
               type="button"
               @click="expandAllRooms"
-              :disabled="!allRoomsCollapsed && Object.keys(collapsedRooms).length === 0"
+              :disabled="allRoomsExpanded"
               class="touch-manipulation rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-45"
             >
               کردنەوەی هەموویان
@@ -1673,6 +2024,7 @@ const getSeatBoxStyle = (student) => {
           </div>
         </div>
       </div>
+      </template>
 
       <!-- Bottom Complete Table of Absent & Excused Students -->
       <div class="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm sm:mt-10">

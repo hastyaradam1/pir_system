@@ -64,7 +64,9 @@ class ExamAbsenceController extends Controller
         $selectedDate = null;
         $selectedDayInfo = [];
         $roomsData = [];
+        $practicalSessions = [];
         $absentRecords = [];
+        $isPractical = false;
         $stats = [
             'total_seated' => 0,
             'total_exam_today' => 0,
@@ -74,6 +76,7 @@ class ExamAbsenceController extends Controller
         ];
 
         if ($selectedSchedule) {
+            $isPractical = $selectedSchedule->isPractical();
             $scheduleData = $selectedSchedule->schedule_data ?? [];
             $rows = $scheduleData['rows'] ?? [];
 
@@ -95,7 +98,15 @@ class ExamAbsenceController extends Controller
                 $subjectsTodayCount = 0;
                 $previewNames = [];
                 foreach ($row['cells'] ?? [] as $cell) {
-                    if (!empty($cell['subjects'])) {
+                    if ($isPractical) {
+                        $sName = trim((string) ($cell['subject_name'] ?? ''));
+                        if ($sName !== '') {
+                            $subjectsTodayCount++;
+                            if (!in_array($sName, $previewNames, true)) {
+                                $previewNames[] = $sName;
+                            }
+                        }
+                    } elseif (!empty($cell['subjects'])) {
                         $subjectsTodayCount++;
                         foreach ($cell['subjects'] as $sub) {
                             $sName = trim((string) preg_replace('/\s+/u', ' ', (string) ($sub['name'] ?? '')));
@@ -138,33 +149,6 @@ class ExamAbsenceController extends Controller
                 }
             }
 
-            $rooms = $this->sortRoomsNaturally(
-                ExamRoom::withoutGlobalScope(DepartmentScope::class)
-                    ->where('is_active', true)
-                    ->get()
-            );
-
-            // Merge subjects, columns, and proctoring across the selected schedule AND any other saved schedule covering $selectedDate
-            // (so both Morning and Evening shifts/departments resolve automatically)
-            $dateCtx = $this->buildMergedScheduleContextForDate($selectedSchedule, $allSchedules, $selectedDate, $rooms);
-            $gradeSubjectsMap = $dateCtx['grade_subjects'];
-            $columnsByGrade = $dateCtx['columns_by_grade'];
-            $slotsMeta = $dateCtx['slots_meta'];
-
-            $allAssignments = StudentRoomAssignment::withoutGlobalScope(DepartmentScope::class)
-                ->with([
-                    'student' => fn ($q) => $q
-                        ->withoutGlobalScope(DepartmentScope::class)
-                        ->with([
-                            'class' => fn ($cq) => $cq->withoutGlobalScope(DepartmentScope::class),
-                            'department',
-                        ]),
-                ])
-                ->orderBy('exam_time')
-                ->get()
-                ->filter(fn ($a) => $a->student !== null)
-                ->values();
-
             $dayAbsences = ExamStudentAbsence::query()
                 ->with([
                     'student' => fn ($q) => $q
@@ -185,72 +169,154 @@ class ExamAbsenceController extends Controller
 
             $absencesByStudentId = $dayAbsences->keyBy('student_id');
 
-            $assignmentsByRoom = $allAssignments->groupBy('exam_room_id');
-            $roomsData = $this->buildRoomsAttendanceData(
-                $rooms,
-                $assignmentsByRoom,
-                $gradeSubjectsMap,
-                $columnsByGrade,
-                $slotsMeta,
-                $absencesByStudentId
-            );
+            if ($isPractical) {
+                $practicalSessions = $this->buildPracticalSessionsForDate(
+                    $selectedSchedule,
+                    $selectedDate,
+                    $absencesByStudentId
+                );
 
-            $absentRecords = $dayAbsences->map(function (ExamStudentAbsence $absence) use ($dateCtx, $rooms) {
-                $seatLabel = ($absence->row_number && $absence->column_number)
-                    ? chr(64 + (int) $absence->row_number) . $absence->column_number
-                    : '—';
-
-                $resolved = $this->resolveAbsenceDetailsFromContext($absence, $dateCtx, $rooms);
-
-                return [
-                    'absence_id' => $absence->id,
-                    'id' => $absence->id,
-                    'student_id' => $absence->student_id,
-                    'student_name' => $absence->student?->name ?? '—',
-                    'serial_number' => $absence->student?->serial_number,
-                    'phone_number' => $absence->student?->phone_number,
-                    'class_id' => $absence->grade_id ?? $absence->student?->class_id,
-                    'class_name' => $absence->student?->class?->class_name ?? '—',
-                    'department_name' => $absence->student?->department?->name ?? null,
-                    'group' => $absence->student?->group,
-                    'room_id' => $absence->exam_room_id,
-                    'exam_room_id' => $absence->exam_room_id,
-                    'room_name' => $absence->examRoom?->name ?? $absence->sector_name ?? '—',
-                    'sector_number' => $absence->sector_number,
-                    'sector_name' => $absence->sector_name,
-                    'seat_label' => $seatLabel,
-                    'slot_id' => $absence->slot_id,
-                    'exam_time' => $absence->exam_time,
-                    'row_number' => $absence->row_number,
-                    'column_number' => $absence->column_number,
-                    'subject_name' => $resolved['subject_name'] ?: '—',
-                    'proctor_names' => $resolved['proctor_names'] ?: '—',
-                    'status' => $absence->status,
-                    'note' => $absence->note,
-                    'recorded_by_name' => $absence->recorder?->name,
-                    'updated_at' => $absence->updated_at?->format('H:i'),
-                ];
-            })->values()->all();
-
-            $totalSeated = 0;
-            $totalExamToday = 0;
-            foreach ($roomsData as $rData) {
-                foreach ($rData['time_slots'] as $ts) {
-                    $totalSeated += (int) ($ts['student_count'] ?? 0);
-                    $totalExamToday += (int) ($ts['exam_student_count'] ?? 0);
+                $totalStudents = 0;
+                foreach ($practicalSessions as $ps) {
+                    $totalStudents += (int) ($ps['student_count'] ?? 0);
                 }
+
+                $absentRecords = $dayAbsences->map(function (ExamStudentAbsence $absence) {
+                    return [
+                        'absence_id' => $absence->id,
+                        'id' => $absence->id,
+                        'student_id' => $absence->student_id,
+                        'student_name' => $absence->student?->name ?? '—',
+                        'serial_number' => $absence->student?->serial_number,
+                        'phone_number' => $absence->student?->phone_number,
+                        'class_id' => $absence->grade_id ?? $absence->student?->class_id,
+                        'class_name' => $absence->student?->class?->class_name ?? '—',
+                        'department_name' => $absence->student?->department?->name ?? null,
+                        'group' => $absence->student?->group,
+                        'room_id' => $absence->exam_room_id,
+                        'exam_room_id' => $absence->exam_room_id,
+                        'room_name' => $absence->sector_name ?: ($absence->examRoom?->name ?? '—'),
+                        'sector_number' => $absence->sector_number,
+                        'sector_name' => $absence->sector_name,
+                        'seat_label' => $absence->student?->group ? ('گروپ ' . $absence->student->group) : '—',
+                        'slot_id' => $absence->slot_id,
+                        'exam_time' => $absence->exam_time,
+                        'row_number' => null,
+                        'column_number' => null,
+                        'subject_name' => $absence->subject_name ?: '—',
+                        'proctor_names' => $absence->proctor_names ?: '—',
+                        'status' => $absence->status,
+                        'note' => $absence->note,
+                        'recorded_by_name' => $absence->recorder?->name,
+                        'updated_at' => $absence->updated_at?->format('H:i'),
+                    ];
+                })->values()->all();
+
+                $totalAbsent = $dayAbsences->where('status', 'absent')->count();
+                $totalExcused = $dayAbsences->where('status', 'excused')->count();
+
+                $stats = [
+                    'total_seated' => $totalStudents,
+                    'total_exam_today' => $totalStudents,
+                    'total_absent' => $totalAbsent,
+                    'total_excused' => $totalExcused,
+                    'total_present' => max(0, $totalStudents - $totalAbsent - $totalExcused),
+                ];
+            } else {
+                $rooms = $this->sortRoomsNaturally(
+                    ExamRoom::withoutGlobalScope(DepartmentScope::class)
+                        ->where('is_active', true)
+                        ->get()
+                );
+
+                // Merge subjects, columns, and proctoring across the selected schedule AND any other saved schedule covering $selectedDate
+                // (so both Morning and Evening shifts/departments resolve automatically)
+                $dateCtx = $this->buildMergedScheduleContextForDate($selectedSchedule, $allSchedules, $selectedDate, $rooms);
+                $gradeSubjectsMap = $dateCtx['grade_subjects'];
+                $columnsByGrade = $dateCtx['columns_by_grade'];
+                $slotsMeta = $dateCtx['slots_meta'];
+
+                $allAssignments = StudentRoomAssignment::withoutGlobalScope(DepartmentScope::class)
+                    ->with([
+                        'student' => fn ($q) => $q
+                            ->withoutGlobalScope(DepartmentScope::class)
+                            ->with([
+                                'class' => fn ($cq) => $cq->withoutGlobalScope(DepartmentScope::class),
+                                'department',
+                            ]),
+                    ])
+                    ->orderBy('exam_time')
+                    ->get()
+                    ->filter(fn ($a) => $a->student !== null)
+                    ->values();
+
+                $assignmentsByRoom = $allAssignments->groupBy('exam_room_id');
+                $roomsData = $this->buildRoomsAttendanceData(
+                    $rooms,
+                    $assignmentsByRoom,
+                    $gradeSubjectsMap,
+                    $columnsByGrade,
+                    $slotsMeta,
+                    $absencesByStudentId
+                );
+
+                $absentRecords = $dayAbsences->map(function (ExamStudentAbsence $absence) use ($dateCtx, $rooms) {
+                    $seatLabel = ($absence->row_number && $absence->column_number)
+                        ? chr(64 + (int) $absence->row_number) . $absence->column_number
+                        : '—';
+
+                    $resolved = $this->resolveAbsenceDetailsFromContext($absence, $dateCtx, $rooms);
+
+                    return [
+                        'absence_id' => $absence->id,
+                        'id' => $absence->id,
+                        'student_id' => $absence->student_id,
+                        'student_name' => $absence->student?->name ?? '—',
+                        'serial_number' => $absence->student?->serial_number,
+                        'phone_number' => $absence->student?->phone_number,
+                        'class_id' => $absence->grade_id ?? $absence->student?->class_id,
+                        'class_name' => $absence->student?->class?->class_name ?? '—',
+                        'department_name' => $absence->student?->department?->name ?? null,
+                        'group' => $absence->student?->group,
+                        'room_id' => $absence->exam_room_id,
+                        'exam_room_id' => $absence->exam_room_id,
+                        'room_name' => $absence->examRoom?->name ?? $absence->sector_name ?? '—',
+                        'sector_number' => $absence->sector_number,
+                        'sector_name' => $absence->sector_name,
+                        'seat_label' => $seatLabel,
+                        'slot_id' => $absence->slot_id,
+                        'exam_time' => $absence->exam_time,
+                        'row_number' => $absence->row_number,
+                        'column_number' => $absence->column_number,
+                        'subject_name' => $resolved['subject_name'] ?: '—',
+                        'proctor_names' => $resolved['proctor_names'] ?: '—',
+                        'status' => $absence->status,
+                        'note' => $absence->note,
+                        'recorded_by_name' => $absence->recorder?->name,
+                        'updated_at' => $absence->updated_at?->format('H:i'),
+                    ];
+                })->values()->all();
+
+                $totalSeated = 0;
+                $totalExamToday = 0;
+                foreach ($roomsData as $rData) {
+                    foreach ($rData['time_slots'] as $ts) {
+                        $totalSeated += (int) ($ts['student_count'] ?? 0);
+                        $totalExamToday += (int) ($ts['exam_student_count'] ?? 0);
+                    }
+                }
+
+                $totalAbsent = $dayAbsences->where('status', 'absent')->count();
+                $totalExcused = $dayAbsences->where('status', 'excused')->count();
+
+                $stats = [
+                    'total_seated' => $totalSeated,
+                    'total_exam_today' => $totalExamToday,
+                    'total_absent' => $totalAbsent,
+                    'total_excused' => $totalExcused,
+                    'total_present' => max(0, $totalExamToday - $totalAbsent - $totalExcused),
+                ];
             }
-
-            $totalAbsent = $dayAbsences->where('status', 'absent')->count();
-            $totalExcused = $dayAbsences->where('status', 'excused')->count();
-
-            $stats = [
-                'total_seated' => $totalSeated,
-                'total_exam_today' => $totalExamToday,
-                'total_absent' => $totalAbsent,
-                'total_excused' => $totalExcused,
-                'total_present' => max(0, $totalExamToday - $totalAbsent - $totalExcused),
-            ];
         }
 
         return Inertia::render('ExamAbsence/Index', [
@@ -260,13 +326,17 @@ class ExamAbsenceController extends Controller
                 'id' => $selectedSchedule->id,
                 'institute_name' => $selectedSchedule->institute_name,
                 'title' => $selectedSchedule->title,
+                'exam_type' => $selectedSchedule->examType(),
+                'exam_type_label' => $selectedSchedule->examTypeLabel(),
                 'start_date' => $selectedSchedule->start_date?->format('Y-m-d'),
                 'end_date' => $selectedSchedule->end_date?->format('Y-m-d'),
             ] : null,
+            'isPractical' => $isPractical,
             'examDays' => $examDays,
             'selectedDate' => $selectedDate ?? now()->format('Y-m-d'),
             'selectedDayInfo' => $selectedDayInfo,
             'rooms' => $roomsData,
+            'practicalSessions' => $practicalSessions,
             'absentRecords' => $absentRecords,
             'stats' => $stats,
         ]);
@@ -468,6 +538,59 @@ class ExamAbsenceController extends Controller
             ->orderBy('row_number')
             ->orderBy('column_number')
             ->get();
+
+        // Practical Exam Print: reuse the exact official practical log layout and inject recorded absent students
+        if ($schedule->isPractical()) {
+            $proctoringService = app(ProctoringScheduleGeneratorService::class);
+            $timeFilter = ($examTime !== '' && $examTime !== 'all') ? $examTime : null;
+            $groups = $proctoringService->buildPracticalStudentAbsenceLogs($schedule->schedule_data ?? [], $timeFilter);
+
+            $absByDate = $absences->groupBy(fn (ExamStudentAbsence $a) => $a->exam_date?->format('Y-m-d') ?? '');
+
+            foreach ($groups as $gIdx => $group) {
+                $gTime = trim((string) ($group['time'] ?? ''));
+                $filteredDays = [];
+                foreach ($group['days'] ?? [] as $day) {
+                    $dStr = (string) ($day['date'] ?? '');
+                    if ($date !== '' && $date !== 'all' && $dStr !== $date) {
+                        continue;
+                    }
+                    $dayAbs = $absByDate->get($dStr, collect())->filter(function (ExamStudentAbsence $a) use ($gTime) {
+                        $aTime = trim((string) ($a->exam_time ?? ''));
+                        return $aTime === '' || $aTime === $gTime;
+                    });
+
+                    $dayRows = $day['rows'] ?? [];
+                    foreach ($dayRows as $rIdx => $r) {
+                        $labDisplay = trim((string) ($r['lab_display'] ?? ''));
+                        $subject = trim((string) ($r['subject'] ?? ''));
+                        $matched = $dayAbs->filter(function (ExamStudentAbsence $a) use ($labDisplay, $subject) {
+                            $aLab = trim((string) ($a->sector_name ?? ''));
+                            $aSub = trim((string) ($a->subject_name ?? ''));
+                            $labOk = $aLab === '' || $aLab === $labDisplay;
+                            $subOk = $aSub === '' || mb_strtolower($aSub) === mb_strtolower($subject);
+                            return $labOk && $subOk;
+                        })->map(fn (ExamStudentAbsence $a) => [
+                            'name' => $a->student?->name ?? '—',
+                            'status' => $a->status,
+                        ])->values()->all();
+                        $dayRows[$rIdx]['absent_students'] = $matched;
+                    }
+                    $day['rows'] = $dayRows;
+                    $filteredDays[] = $day;
+                }
+                if (!empty($filteredDays)) {
+                    $groups[$gIdx]['days'] = $filteredDays;
+                } else {
+                    unset($groups[$gIdx]);
+                }
+            }
+
+            return view('print.exam_practical_student_absence_log_print', [
+                'schedule' => $schedule,
+                'groups' => array_values($groups),
+            ]);
+        }
 
         $rooms = $this->sortRoomsNaturally(
             ExamRoom::withoutGlobalScope(DepartmentScope::class)
@@ -1283,5 +1406,216 @@ class ExamAbsenceController extends Controller
         }
 
         return $rooms->values()->get($secNum - 1);
+    }
+
+    private function buildPracticalSessionsForDate(
+        ExamSchedule $schedule,
+        string $selectedDate,
+        Collection $absencesByStudentId
+    ): array {
+        $data = $schedule->schedule_data ?? [];
+        $columns = $data['columns'] ?? [];
+        $rows = $data['rows'] ?? [];
+        if (empty($columns) || empty($rows)) {
+            return [];
+        }
+
+        $matchingRow = null;
+        foreach ($rows as $row) {
+            if ((string) ($row['date'] ?? '') === $selectedDate) {
+                $matchingRow = $row;
+                break;
+            }
+        }
+        if (!$matchingRow || empty($matchingRow['cells'])) {
+            return [];
+        }
+
+        $proctoringService = app(ProctoringScheduleGeneratorService::class);
+
+        // Build proctor lookup for this date
+        $proctorByCol = [];
+        foreach (($data['proctoring']['rows'] ?? []) as $pRow) {
+            if ((string) ($pRow['date'] ?? '') !== $selectedDate) {
+                continue;
+            }
+            foreach (($pRow['cells'] ?? []) as $ck => $pCell) {
+                if (is_array($pCell) && !empty($pCell['proctor_name'])) {
+                    $proctorByCol[(string) $ck] = trim((string) $pCell['proctor_name']);
+                }
+            }
+            break;
+        }
+
+        // Order of labs & times
+        $labOrder = [];
+        foreach (($data['practical_labs'] ?? []) as $ln) {
+            $clean = mb_strtolower(trim((string) $ln));
+            if ($clean !== '' && !isset($labOrder[$clean])) {
+                $labOrder[$clean] = count($labOrder);
+            }
+        }
+
+        $timeOrder = [];
+        foreach (($data['practical_time_slots'] ?? []) as $t) {
+            $ct = trim((string) $t);
+            if ($ct !== '' && !in_array($ct, $timeOrder, true)) {
+                $timeOrder[] = $ct;
+            }
+        }
+
+        // Preload students for all grades appearing today
+        $gradeIds = collect($columns)->pluck('grade_id')->map(fn ($id) => (int) $id)->filter()->unique()->values()->all();
+        $studentsByGrade = Student::withoutGlobalScope(DepartmentScope::class)
+            ->with([
+                'class' => fn ($cq) => $cq->withoutGlobalScope(DepartmentScope::class),
+                'department',
+            ])
+            ->whereIn('class_id', $gradeIds)
+            ->orderBy('name')
+            ->get()
+            ->groupBy('class_id');
+
+        $gradeGroupCounts = [];
+        foreach ($columns as $col) {
+            $gId = (int) ($col['grade_id'] ?? 0);
+            $gradeGroupCounts[$gId] = ($gradeGroupCounts[$gId] ?? 0) + 1;
+        }
+
+        // Group cells by (time, lab, subject)
+        $buckets = [];
+        $cells = $matchingRow['cells'];
+        foreach ($columns as $col) {
+            $ck = (string) ($col['col_key'] ?? (($col['grade_id'] ?? '') . '_' . ($col['group'] ?? 'A')));
+            $cell = $cells[$ck] ?? null;
+            if (!is_array($cell) || empty($cell['subject_name'])) {
+                continue;
+            }
+
+            $time = trim((string) ($cell['time'] ?? ''));
+            $labRaw = trim((string) ($cell['lab'] ?? ''));
+            $subject = trim((string) ($cell['subject_name'] ?? ''));
+            $bucketKey = $time . '||' . mb_strtolower($labRaw) . '||' . mb_strtolower($subject);
+
+            if (!isset($buckets[$bucketKey])) {
+                $isHall = (bool) preg_match('/^\s*hall\b|هۆڵ/iu', $labRaw);
+                $labDisplay = $labRaw;
+                if (preg_match('/^lab\s*(\d+)$/iu', $labRaw, $m)) {
+                    $labDisplay = 'تاقیگەی ' . $proctoringService->toKurdishDigits($m[1]);
+                } elseif (preg_match('/^hall\s*(\d+)$/iu', $labRaw, $m)) {
+                    $labDisplay = 'هۆڵی ' . $proctoringService->toKurdishDigits($m[1]);
+                }
+                $labSort = $labOrder[mb_strtolower($labRaw)] ?? (preg_match('/(\d+)/', $labRaw, $m) ? (int) $m[1] : 500);
+
+                $buckets[$bucketKey] = [
+                    'session_key' => md5($selectedDate . '|' . $bucketKey),
+                    'time' => $time,
+                    'time_display' => $proctoringService->toKurdishDigits($time),
+                    'time_sort' => array_search($time, $timeOrder, true) !== false ? array_search($time, $timeOrder, true) : 99,
+                    'lab_raw' => $labRaw,
+                    'lab_display' => $labDisplay,
+                    'lab_sort' => ($isHall ? 1000 : 0) + $labSort,
+                    'subject_name' => $subject,
+                    'proctors' => [],
+                    'cols' => [],
+                    'students_map' => [],
+                ];
+            }
+
+            $buckets[$bucketKey]['cols'][] = $col;
+            if (!empty($proctorByCol[$ck]) && !in_array($proctorByCol[$ck], $buckets[$bucketKey]['proctors'], true)) {
+                $buckets[$bucketKey]['proctors'][] = $proctorByCol[$ck];
+            }
+
+            // Collect matching students for this column (grade_id + group)
+            $gId = (int) ($col['grade_id'] ?? 0);
+            $colGroup = strtoupper(trim((string) ($col['group'] ?? '')));
+            $gradeStudents = $studentsByGrade->get($gId, collect());
+            $matchedStudents = $colGroup !== ''
+                ? $gradeStudents->filter(fn ($s) => strtoupper(trim((string) ($s->group ?? ''))) === $colGroup)
+                : $gradeStudents;
+
+            if ($matchedStudents->isEmpty() && ($gradeGroupCounts[$gId] ?? 1) === 1) {
+                $matchedStudents = $gradeStudents;
+            }
+
+            foreach ($matchedStudents as $stu) {
+                if (isset($buckets[$bucketKey]['students_map'][$stu->id])) {
+                    continue;
+                }
+                $abs = $absencesByStudentId->get($stu->id);
+                $buckets[$bucketKey]['students_map'][$stu->id] = [
+                    'id' => $stu->id,
+                    'name' => $stu->name,
+                    'serial_number' => $stu->serial_number,
+                    'phone_number' => $stu->phone_number,
+                    'class_id' => $stu->class_id,
+                    'class_name' => $stu->class?->class_name ?? ($col['stage_title'] ?? '—'),
+                    'department_name' => $stu->department?->name ?? null,
+                    'group' => $stu->group ?: $colGroup,
+                    'subject_name' => $subject,
+                    'absence' => $abs ? [
+                        'id' => $abs->id,
+                        'status' => $abs->status,
+                        'note' => $abs->note,
+                    ] : null,
+                ];
+            }
+        }
+
+        usort($buckets, function ($a, $b) {
+            if ($a['time_sort'] !== $b['time_sort']) {
+                return $a['time_sort'] <=> $b['time_sort'];
+            }
+            if ($a['time'] !== $b['time']) {
+                return strcmp($a['time'], $b['time']);
+            }
+            return $a['lab_sort'] <=> $b['lab_sort'];
+        });
+
+        $sessions = [];
+        foreach ($buckets as $b) {
+            $students = array_values($b['students_map']);
+            usort($students, fn ($a, $b) => strcmp((string) $a['name'], (string) $b['name']));
+
+            $absentCount = 0;
+            $excusedCount = 0;
+            foreach ($students as $s) {
+                if (($s['absence']['status'] ?? '') === 'absent') {
+                    $absentCount++;
+                } elseif (($s['absence']['status'] ?? '') === 'excused') {
+                    $excusedCount++;
+                }
+            }
+
+            // Build compact stage/group label
+            $stageParts = [];
+            foreach ($b['cols'] as $col) {
+                $lbl = trim((string) ($col['header_title'] ?? $col['class_name'] ?? ''));
+                $grp = trim((string) ($col['sub_label'] ?? $col['group'] ?? ''));
+                $text = $grp !== '' ? "{$lbl} ({$grp})" : $lbl;
+                if ($text !== '' && !in_array($text, $stageParts, true)) {
+                    $stageParts[] = $text;
+                }
+            }
+
+            $sessions[] = [
+                'session_key' => $b['session_key'],
+                'time' => $b['time'],
+                'time_display' => $b['time_display'],
+                'lab_raw' => $b['lab_raw'],
+                'lab_display' => $b['lab_display'],
+                'subject_name' => $b['subject_name'],
+                'stage_label' => implode(' • ', $stageParts),
+                'proctor_names' => implode(' + ', $b['proctors']),
+                'student_count' => count($students),
+                'absent_count' => $absentCount,
+                'excused_count' => $excusedCount,
+                'present_count' => max(0, count($students) - $absentCount - $excusedCount),
+                'students' => $students,
+            ];
+        }
+
+        return $sessions;
     }
 }
