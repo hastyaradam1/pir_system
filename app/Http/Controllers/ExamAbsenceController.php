@@ -31,6 +31,8 @@ class ExamAbsenceController extends Controller
                 'id' => $sch->id,
                 'institute_name' => $sch->institute_name,
                 'title' => $sch->title,
+                'exam_type' => $sch->examType(),
+                'exam_type_label' => $sch->examTypeLabel(),
                 'shift' => $shift,
                 'shift_label' => $shiftLabel,
                 'start_date' => $sch->start_date?->format('Y-m-d'),

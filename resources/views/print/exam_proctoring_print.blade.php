@@ -303,8 +303,12 @@
 </head>
 <body>
     @php
+        $isPracticalProctoring = ($proctoring['layout'] ?? '') === 'practical_proctoring';
         $tables = $proctoring['tables'] ?? [];
         $notes = $proctoring['notes'] ?? [];
+        $pColumns = $proctoring['columns'] ?? [];
+        $pHeaderGroups = $proctoring['header_groups'] ?? ['has_sub_header' => true, 'groups' => []];
+        $pRows = $proctoring['rows'] ?? [];
 
         $shortProctorName = function (?string $name): string {
             $trimmed = trim((string) $name);
@@ -321,6 +325,44 @@
             $firstName = $parts[0] ?? $trimmed;
             return $prefix . $firstName;
         };
+
+        $buildHelperSpans = function (array $rowCells, array $cols): array {
+            $spans = [];
+            $n = count($cols);
+            $i = 0;
+            while ($i < $n) {
+                $ck = (string) ($cols[$i]['col_key'] ?? (($cols[$i]['grade_id'] ?? '') . '_' . ($cols[$i]['group'] ?? 'A')));
+                $cell = $rowCells[$ck] ?? null;
+                $helper = trim((string) ($cell['helper_name'] ?? ''));
+                $time = trim((string) ($cell['time'] ?? ''));
+                $span = 1;
+                if ($helper !== '') {
+                    while ($i + $span < $n) {
+                        $nextCol = $cols[$i + $span];
+                        $nextCk = (string) ($nextCol['col_key'] ?? (($nextCol['grade_id'] ?? '') . '_' . ($nextCol['group'] ?? 'A')));
+                        $nextCell = $rowCells[$nextCk] ?? null;
+                        $nextHelper = trim((string) ($nextCell['helper_name'] ?? ''));
+                        $nextTime = trim((string) ($nextCell['time'] ?? ''));
+                        if ($nextHelper === $helper && $nextTime === $time) {
+                            $span++;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                $spans[] = ['text' => $helper, 'colspan' => $span];
+                $i += $span;
+            }
+            return $spans;
+        };
+
+        $practicalTitleHtml = e((string) $schedule->title);
+        if (str_starts_with(trim((string) $schedule->title), 'خشتەی ')) {
+            $restTitle = mb_substr(trim((string) $schedule->title), mb_strlen('خشتەی '));
+            $practicalTitleHtml = 'خشتەی <span style="color:#dc2626;">چاودێری</span> ' . e($restTitle);
+        } else {
+            $practicalTitleHtml = 'خشتەی <span style="color:#dc2626;">چاودێری</span> ' . e((string) $schedule->title);
+        }
     @endphp
 
     <div class="WordSection1 page-wrapper">
@@ -331,6 +373,136 @@
         </div>
         @endif
 
+        @if($isPracticalProctoring && !empty($pRows) && !empty($pColumns))
+        @php
+            $pColCount = max(1, count($pColumns));
+            $pDayColPct = 6.0;
+            $pGroupColPct = round((100 - $pDayColPct) / $pColCount, 4);
+            $pSubFont = $pColCount <= 12 ? '11pt' : ($pColCount <= 18 ? '9.8pt' : '8.8pt');
+            $pMetaFont = $pColCount <= 12 ? '10.2pt' : ($pColCount <= 18 ? '9.2pt' : '8.4pt');
+        @endphp
+        <div class="slot-page practical-proctor-page">
+            <div style="text-align: center; margin-bottom: 6px;">
+                <h1 style="margin: 0; font-size: 20pt; font-weight: bold; color: #111827;">{!! $practicalTitleHtml !!}</h1>
+            </div>
+
+            <table class="proctor-table" dir="rtl" border="1" cellspacing="0" cellpadding="2" style="margin-top: 4px; border: 2pt solid #1f3864;">
+                <colgroup>
+                    <col style="width: {{ $pDayColPct }}%;" />
+                    @for($ci = 0; $ci < $pColCount; $ci++)
+                        <col style="width: {{ $pGroupColPct }}%;" />
+                    @endfor
+                </colgroup>
+                <thead>
+                    <tr>
+                        <th rowspan="2" style="background-color: #1f3864; color: #ffffff; font-size: 10.5pt; padding: 4px 2px;">کات و بەروار</th>
+                        @foreach($pHeaderGroups['groups'] ?? [] as $grp)
+                            <th colspan="{{ $grp['colspan'] ?? 1 }}" style="background-color: {{ $grp['header_bg'] ?? '#DEEAF6' }}; color: {{ $grp['header_text'] ?? '#111827' }}; font-size: 11.5pt; padding: 4px 2px;">
+                                {{ $grp['title'] ?? '' }}
+                            </th>
+                        @endforeach
+                    </tr>
+                    <tr>
+                        @foreach($pHeaderGroups['groups'] ?? [] as $grp)
+                            @foreach($grp['columns'] ?? [] as $sc)
+                                <th style="background-color: {{ $sc['header_bg'] ?? ($sc['bg_color'] ?? '#DEEAF6') }}; color: {{ $sc['header_text'] ?? '#111827' }}; font-size: 10pt; padding: 3px 2px; border-bottom: 1.5pt solid #1f3864;">
+                                    {{ $sc['sub_label'] ?? $sc['group'] ?? '' }}
+                                </th>
+                            @endforeach
+                        @endforeach
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($pRows as $row)
+                        @php
+                            $rowCells = $row['cells'] ?? [];
+                            $pShortDate = !empty($row['date']) ? \Carbon\Carbon::parse($row['date'])->format('j/n') : ($row['formatted_date'] ?? '');
+                            $helperSpans = $buildHelperSpans($rowCells, $pColumns);
+                        @endphp
+                        {{-- Row 1: Date/Day + Subjects --}}
+                        <tr>
+                            <td style="background-color: #1f3864; color: #ffffff; font-weight: bold; font-size: 9.5pt; padding: 3px 2px; line-height: 1.2;">
+                                <div dir="ltr" style="font-variant-numeric: tabular-nums;">{{ $pShortDate }}</div>
+                                <div dir="rtl">{{ $row['day_name'] ?? '' }}</div>
+                            </td>
+                            @foreach($pColumns as $col)
+                                @php
+                                    $ck = (string) ($col['col_key'] ?? (($col['grade_id'] ?? '') . '_' . ($col['group'] ?? 'A')));
+                                    $cell = $rowCells[$ck] ?? null;
+                                    $subShort = $cell && !empty($cell['subject_name']) ? \App\Services\ExamWordExportService::practicalSubjectShortName((string) $cell['subject_name']) : '';
+                                @endphp
+                                <td style="background-color: {{ $col['bg_color'] ?? '#FFFFFF' }}; color: #111827; font-weight: bold; font-size: {{ $pSubFont }}; padding: 3px 2px; overflow-wrap: anywhere;">
+                                    @if($subShort !== '')<span dir="auto">{{ $subShort }}</span>@else&nbsp;@endif
+                                </td>
+                            @endforeach
+                        </tr>
+                        {{-- Row 2: کات --}}
+                        <tr>
+                            <td style="background-color: #1f3864; color: #ffffff; font-weight: bold; font-size: 9pt; padding: 2px;">کات</td>
+                            @foreach($pColumns as $col)
+                                @php
+                                    $ck = (string) ($col['col_key'] ?? (($col['grade_id'] ?? '') . '_' . ($col['group'] ?? 'A')));
+                                    $cell = $rowCells[$ck] ?? null;
+                                @endphp
+                                <td style="background-color: {{ $col['bg_color'] ?? '#FFFFFF' }}; color: #111827; font-weight: bold; font-size: {{ $pMetaFont }}; padding: 2px;">
+                                    @if(!empty($cell['time']))<span dir="ltr" style="font-variant-numeric: tabular-nums;">{{ $cell['time'] }}</span>@else&nbsp;@endif
+                                </td>
+                            @endforeach
+                        </tr>
+                        {{-- Row 3: تاقیگە LAB --}}
+                        <tr>
+                            <td style="background-color: #1f3864; color: #ffffff; font-weight: bold; font-size: 8.8pt; padding: 2px;">
+                                <span dir="rtl">تاقیگە</span> <span dir="ltr">LAB</span>
+                            </td>
+                            @foreach($pColumns as $col)
+                                @php
+                                    $ck = (string) ($col['col_key'] ?? (($col['grade_id'] ?? '') . '_' . ($col['group'] ?? 'A')));
+                                    $cell = $rowCells[$ck] ?? null;
+                                @endphp
+                                <td style="background-color: {{ $col['bg_color'] ?? '#FFFFFF' }}; color: #1e293b; font-weight: bold; font-size: {{ $pMetaFont }}; padding: 2px;">
+                                    @if(!empty($cell['lab']))<span dir="ltr">{{ $cell['lab'] }}</span>@else&nbsp;@endif
+                                </td>
+                            @endforeach
+                        </tr>
+                        {{-- Row 4: م.چاودێر --}}
+                        <tr>
+                            <td style="background-color: #1f3864; color: #ffffff; font-weight: bold; font-size: 9pt; padding: 2px;">م.چاودێر</td>
+                            @foreach($pColumns as $col)
+                                @php
+                                    $ck = (string) ($col['col_key'] ?? (($col['grade_id'] ?? '') . '_' . ($col['group'] ?? 'A')));
+                                    $cell = $rowCells[$ck] ?? null;
+                                    $pName = trim((string) ($cell['proctor_name'] ?? ''));
+                                @endphp
+                                <td style="background-color: #ffffff; color: #0f172a; font-weight: bold; font-size: {{ $pMetaFont }}; padding: 2px; overflow-wrap: anywhere;">
+                                    {{ $pName !== '' ? $shortProctorName($pName) : '' }}
+                                </td>
+                            @endforeach
+                        </tr>
+                        {{-- Row 5: م.هاوکار (merged horizontally across same helper + same time) --}}
+                        <tr>
+                            <td style="background-color: #1f3864; color: #ffffff; font-weight: bold; font-size: 9pt; padding: 2px; border-bottom: 1.8pt solid #1f3864;">م.هاوکار</td>
+                            @foreach($helperSpans as $sp)
+                                <td colspan="{{ $sp['colspan'] }}" style="background-color: #ffffff; color: #0f172a; font-weight: bold; font-size: {{ $pMetaFont }}; padding: 2px; border-bottom: 1.8pt solid #1f3864; overflow-wrap: anywhere;">
+                                    {{ $sp['text'] !== '' ? $shortProctorName($sp['text']) : '' }}
+                                </td>
+                            @endforeach
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+
+            @if(!empty($notes))
+            <div class="notes-box" style="margin-top: 6px; padding: 6px 12px;">
+                <p style="font-size: 10.5pt; margin: 2px 0;"><strong>تێبینی:</strong></p>
+                @foreach($notes as $note)
+                    @if(trim($note) !== '')
+                        <p style="font-size: 10pt; margin: 2px 0;">• {{ $note }}</p>
+                    @endif
+                @endforeach
+            </div>
+            @endif
+        </div>
+        @else
         @forelse($tables as $tIdx => $table)
         @php
             $sectorCount = max(1, count($table['sectors'] ?? []));
@@ -423,23 +595,29 @@
         @empty
             <p style="text-align: center; padding: 40px; font-weight: bold;">هیچ خشتەیەکی چاودێری پاشەکەوت نەکراوە.</p>
         @endforelse
+        @endif
     </div>
     @if(!$isWord)
-    <div id="a3-height-probe" style="position: fixed; top: 0; left: 0; width: 1px; height: 280mm; visibility: hidden; pointer-events: none;"></div>
+    <div id="a3-height-probe" style="position: fixed; top: 0; left: 0; width: 406mm; height: 282mm; visibility: hidden; pointer-events: none;"></div>
     <script>
         (function () {
             var probe = document.getElementById('a3-height-probe');
 
             function fitSlotsToPages() {
                 if (!probe) return;
-                var maxHeight = probe.getBoundingClientRect().height || 1058;
+                var rect = probe.getBoundingClientRect();
+                var maxHeight = rect.height || 1058;
+                var maxWidth = rect.width || 1534;
                 var pages = document.querySelectorAll('.slot-page');
                 pages.forEach(function (page) {
                     page.style.zoom = '1';
                     var h = page.scrollHeight;
-                    if (h > maxHeight) {
-                        var scale = Math.max(0.55, Math.min(1, (maxHeight / h) * 0.985));
-                        page.style.zoom = String(scale);
+                    var w = page.scrollWidth;
+                    var scaleH = h > maxHeight ? (maxHeight / h) * 0.985 : 1;
+                    var scaleW = w > maxWidth ? (maxWidth / w) * 0.985 : 1;
+                    var scale = Math.min(scaleH, scaleW);
+                    if (scale < 1) {
+                        page.style.zoom = String(Math.max(0.5, scale));
                     }
                 });
             }

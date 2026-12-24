@@ -62,6 +62,10 @@ class ProctoringScheduleGeneratorService
             ];
         }
 
+        if (($scheduleData['layout'] ?? '') === 'practical_grid') {
+            return $this->generatePractical($options);
+        }
+
         $sectorsCount = max(1, min(40, (int) ($options['sectors_count'] ?? 10)));
         $proctorsPerSector = max(1, min(3, (int) ($options['proctors_per_sector'] ?? 1)));
         $addHonorific = (bool) ($options['add_honorific_prefix'] ?? true);
@@ -573,6 +577,525 @@ class ProctoringScheduleGeneratorService
                 'config' => [
                     'sectors_count' => $sectorsCount,
                     'proctors_per_sector' => $proctorsPerSector,
+                    'add_honorific_prefix' => $addHonorific,
+                    'avoid_committee' => $avoidCommittee,
+                    'avoid_same_day_other_slot' => $avoidSameDayOtherSlot,
+                    'allow_proctoring_other_slot_on_exam_day' => $allowOtherSlotOnExamDay,
+                    'committee_teacher_ids' => $committeeIds,
+                    'excluded_teacher_ids' => $excludedIds,
+                    'notes' => $options['notes'] ?? self::defaultNotes(),
+                ],
+                'teacher_summary' => $teacherSummary,
+            ],
+        ];
+    }
+
+    /**
+     * Generate fair, conflict-free Practical Proctoring Schedule (م.چاودێر + م.هاوکار)
+     * directly from the actual Labs & Time Slots placed in the Practical Exam Schedule.
+     */
+    public function generatePractical(array $options): array
+    {
+        $scheduleData = $options['schedule_data'] ?? [];
+        $rows = $scheduleData['rows'] ?? [];
+        $columns = $scheduleData['columns'] ?? [];
+        $headerGroups = $scheduleData['header_groups'] ?? ['has_sub_header' => true, 'groups' => []];
+
+        $addHonorific = (bool) ($options['add_honorific_prefix'] ?? true);
+        $avoidCommittee = (bool) ($options['avoid_committee'] ?? true);
+        $avoidSameDayOtherSlot = (bool) ($options['avoid_same_day_other_slot'] ?? true);
+        $allowOtherSlotOnExamDay = (bool) ($options['allow_proctoring_other_slot_on_exam_day'] ?? true);
+        $shuffle = (bool) ($options['shuffle'] ?? false);
+
+        $committeeIds = array_map('intval', $options['committee_teacher_ids'] ?? []);
+        $excludedIds = array_map('intval', $options['excluded_teacher_ids'] ?? []);
+        $committeeSet = array_flip($committeeIds);
+        $excludedSet = array_flip($excludedIds);
+
+        $allTeachers = $this->getActiveTeachers()->keyBy('id');
+        if ($allTeachers->isEmpty()) {
+            return [
+                'ok' => false,
+                'message' => 'هیچ مامۆستایەک لە سیستەمدا نەدۆزرایەوە.',
+                'warnings' => [],
+                'proctoring_data' => null,
+            ];
+        }
+
+        $regularTeachers = [];
+        $committeeTeachers = [];
+        $helperTeachers = [];
+        foreach ($allTeachers as $tId => $teacher) {
+            $entry = [
+                'id' => $tId,
+                'name' => $teacher['name'],
+                'display_name' => $this->formatTeacherName($teacher['name'], $addHonorific),
+                'is_committee' => isset($committeeSet[$tId]),
+                'is_helper_pool' => isset($excludedSet[$tId]),
+            ];
+            if ($entry['is_helper_pool']) {
+                // In practical proctoring, teachers excluded from proctoring form the م.هاوکار (helper) pool
+                $helperTeachers[$tId] = $entry;
+            } elseif ($entry['is_committee']) {
+                $committeeTeachers[$tId] = $entry;
+            } else {
+                $regularTeachers[$tId] = $entry;
+            }
+        }
+
+        if (empty($regularTeachers) && empty($committeeTeachers)) {
+            return [
+                'ok' => false,
+                'message' => 'هیچ مامۆستایەکی بەردەست بۆ چاودێری نەماوەتەوە.',
+                'warnings' => [],
+                'proctoring_data' => null,
+            ];
+        }
+
+        // Collect ordered labs & time slots actually used in the practical schedule
+        $configuredLabs = array_values(array_filter(
+            array_map(fn ($l) => trim((string) $l), $scheduleData['practical_labs'] ?? []),
+            fn ($l) => $l !== ''
+        ));
+        $configuredTimeSlots = array_values(array_filter(
+            array_map(fn ($t) => trim((string) $t), $scheduleData['practical_time_slots'] ?? []),
+            fn ($t) => $t !== ''
+        ));
+
+        $labsSeen = [];
+        foreach ($configuredLabs as $l) {
+            $labsSeen[mb_strtolower($l)] = $l;
+        }
+        $timesSeen = [];
+        foreach ($configuredTimeSlots as $t) {
+            $timesSeen[$t] = $t;
+        }
+        foreach ($rows as $row) {
+            foreach ($row['cells'] ?? [] as $cell) {
+                if (!$cell || empty($cell['subject_name'])) {
+                    continue;
+                }
+                $l = trim((string) ($cell['lab'] ?? ''));
+                if ($l !== '' && !isset($labsSeen[mb_strtolower($l)])) {
+                    $labsSeen[mb_strtolower($l)] = $l;
+                }
+                $t = trim((string) ($cell['time'] ?? ''));
+                if ($t !== '' && !isset($timesSeen[$t])) {
+                    $timesSeen[$t] = $t;
+                }
+            }
+        }
+        $labsList = array_values($labsSeen);
+        $timeSlotsList = array_values($timesSeen);
+
+        // Fairness & anti-repetition trackers
+        $allEligible = $regularTeachers + $committeeTeachers;
+        $allTracked = $allEligible + $helperTeachers;
+        $totalShifts = [];
+        $helperShifts = [];
+        $examDaysCount = [];
+        $lastDayIndex = [];
+        $lastLab = [];
+        $labHistory = [];
+
+        foreach (array_keys($allTracked) as $tId) {
+            $totalShifts[$tId] = 0;
+            $helperShifts[$tId] = 0;
+            $examDaysCount[$tId] = 0;
+            $lastDayIndex[$tId] = -99;
+            $lastLab[$tId] = null;
+            $labHistory[$tId] = [];
+        }
+
+        $warnings = [];
+        $committeeUsedCount = 0;
+        $totalLabSessions = 0;
+        $filledLabSessions = 0;
+        $hasAnyHelperSession = false;
+        $proctoringRows = [];
+
+        foreach ($rows as $dayIdx => $row) {
+            $date = (string) ($row['date'] ?? '');
+            $cells = is_array($row['cells'] ?? null) ? $row['cells'] : [];
+
+            // Index active exams on this day by time slot and distinct physical lab
+            $slotExamOwners = []; // time => [teacherId => true]
+            $dayAllExamOwners = []; // teacherId => true
+            $roomBuckets = []; // time => [labNorm => ['lab' => str, 'col_keys' => [...], 'is_hall' => bool]]
+            $helperBuckets = []; // time => [['key' => str, 'subject_name' => str, 'owner_id' => ?int, 'col_keys' => [...]], ...]
+
+            // Build helper buckets by contiguous non-Hall columns sharing the same (time, subject)
+            $activeHelperBucketIdxByTime = []; // time => int (last bucket index)
+            $lastColMetaByTime = []; // time => ['col_index' => int, 'sig' => string]
+
+            foreach ($columns as $colIdx => $col) {
+                $colKey = (string) ($col['col_key'] ?? (($col['grade_id'] ?? '') . '_' . ($col['group'] ?? 'A')));
+                $cell = $cells[$colKey] ?? null;
+                if (!$cell || empty($cell['subject_name'])) {
+                    continue;
+                }
+
+                $time = trim((string) ($cell['time'] ?? ''));
+                $lab = trim((string) ($cell['lab'] ?? ''));
+                $labKey = mb_strtolower($lab !== '' ? $lab : ('col:' . $colKey));
+                $isHall = (bool) preg_match('/^\s*hall\b|هۆڵ/iu', $lab);
+
+                if (!isset($roomBuckets[$time][$labKey])) {
+                    $roomBuckets[$time][$labKey] = [
+                        'lab' => $lab,
+                        'lab_key' => $labKey,
+                        'col_keys' => [],
+                        'is_hall' => $isHall,
+                    ];
+                }
+                $roomBuckets[$time][$labKey]['col_keys'][] = $colKey;
+
+                $ownerId = !empty($cell['teacher_id']) ? (int) $cell['teacher_id'] : null;
+                if ($ownerId) {
+                    $slotExamOwners[$time][$ownerId] = true;
+                    $dayAllExamOwners[$ownerId] = true;
+                }
+
+                // Group non-Hall lab exams into helper sessions (contiguous columns of same subject & time share 1 م.هاوکار)
+                if (!$isHall) {
+                    $subjectSig = mb_strtolower(trim((string) ($cell['subject_name'] ?? ''))) . '|' . ($ownerId ?? 0);
+                    $prevMeta = $lastColMetaByTime[$time] ?? null;
+                    if ($prevMeta !== null && $prevMeta['col_index'] === $colIdx - 1 && $prevMeta['sig'] === $subjectSig) {
+                        $bIdx = $activeHelperBucketIdxByTime[$time];
+                        $helperBuckets[$time][$bIdx]['col_keys'][] = $colKey;
+                    } else {
+                        $bIdx = count($helperBuckets[$time] ?? []);
+                        $helperBuckets[$time][$bIdx] = [
+                            'key' => $time . '|h|' . $bIdx . '|' . $subjectSig,
+                            'subject_name' => (string) ($cell['subject_name'] ?? ''),
+                            'owner_id' => $ownerId,
+                            'col_keys' => [$colKey],
+                        ];
+                        $activeHelperBucketIdxByTime[$time] = $bIdx;
+                    }
+                    $lastColMetaByTime[$time] = ['col_index' => $colIdx, 'sig' => $subjectSig];
+                }
+            }
+
+            foreach (array_keys($dayAllExamOwners) as $ownerId) {
+                if (isset($examDaysCount[$ownerId])) {
+                    $examDaysCount[$ownerId]++;
+                }
+            }
+
+            // Assign 1 proctor per distinct (time, lab) session + 1 fair helper per non-Hall lab group on this day
+            $assignedProctorOnDate = []; // teacherId => true
+            $assignedHelperOnDate = []; // teacherId => true
+            $assignedProctorByLab = []; // time => [labKey => teacherEntry|null]
+            $assignedHelperByCol = []; // colKey => teacherEntry|null
+
+            $orderedTimesForDay = array_values(array_unique(array_merge($timeSlotsList, array_keys($roomBuckets))));
+            foreach ($orderedTimesForDay as $time) {
+                if (empty($roomBuckets[$time])) {
+                    continue;
+                }
+
+                $ownersInSlot = $slotExamOwners[$time] ?? [];
+                $pickedInSlot = []; // teacherId => true (cannot be in 2 labs or both proctor+helper at the same time)
+
+                $labKeys = array_keys($roomBuckets[$time]);
+                if ($shuffle) {
+                    shuffle($labKeys);
+                }
+
+                foreach ($labKeys as $labKey) {
+                    $bucket = $roomBuckets[$time][$labKey];
+                    $totalLabSessions++;
+
+                    $rankPool = function (array $pool) use (
+                        $ownersInSlot,
+                        $dayAllExamOwners,
+                        $allowOtherSlotOnExamDay,
+                        $avoidSameDayOtherSlot,
+                        &$pickedInSlot,
+                        &$assignedProctorOnDate,
+                        &$assignedHelperOnDate,
+                        &$totalShifts,
+                        &$helperShifts,
+                        &$lastDayIndex,
+                        &$lastLab,
+                        &$labHistory,
+                        $dayIdx,
+                        $labKey,
+                        $shuffle
+                    ): array {
+                        $candidates = [];
+                        foreach ($pool as $tId => $teacher) {
+                            // Hard constraint 1: Never proctor during own subject exam in this time slot
+                            if (isset($ownersInSlot[$tId])) {
+                                continue;
+                            }
+                            // Hard constraint 2: Never proctor two different labs at the exact same time
+                            if (isset($pickedInSlot[$tId])) {
+                                continue;
+                            }
+                            // Optional constraint: If disallowed, skip teachers who have an exam in any other slot today
+                            if (!$allowOtherSlotOnExamDay && isset($dayAllExamOwners[$tId])) {
+                                continue;
+                            }
+
+                            $otherSlotDutyToday = ($avoidSameDayOtherSlot && (isset($assignedProctorOnDate[$tId]) || isset($assignedHelperOnDate[$tId]))) ? 1 : 0;
+                            $otherSlotExamToday = ($avoidSameDayOtherSlot && isset($dayAllExamOwners[$tId])) ? 1 : 0;
+                            $sameLabAsLast = ($lastLab[$tId] === $labKey) ? 1 : 0;
+                            $labRepeats = $labHistory[$tId][$labKey] ?? 0;
+                            $consecutiveDay = ($lastDayIndex[$tId] === $dayIdx - 1) ? 1 : 0;
+
+                            $candidates[] = [
+                                'teacher' => $teacher,
+                                'other_slot_proctor' => $otherSlotDutyToday,
+                                'other_slot_exam' => $otherSlotExamToday,
+                                'total_shifts' => $totalShifts[$tId] ?? 0,
+                                'combined_shifts' => ($totalShifts[$tId] ?? 0) + ($helperShifts[$tId] ?? 0),
+                                'same_lab_last' => $sameLabAsLast,
+                                'lab_repeats' => $labRepeats,
+                                'consecutive' => $consecutiveDay,
+                                'rand' => $shuffle ? random_int(1, 100000) : (($tId * 31 + $dayIdx * 17 + crc32($labKey)) % 997),
+                            ];
+                        }
+
+                        usort($candidates, function ($a, $b) {
+                            foreach (['other_slot_proctor', 'other_slot_exam', 'total_shifts', 'combined_shifts', 'same_lab_last', 'lab_repeats', 'consecutive', 'rand'] as $k) {
+                                if ($a[$k] !== $b[$k]) {
+                                    return $a[$k] <=> $b[$k];
+                                }
+                            }
+                            return 0;
+                        });
+
+                        return $candidates;
+                    };
+
+                    $primaryPool = $avoidCommittee ? $regularTeachers : ($regularTeachers + $committeeTeachers);
+                    $candidates = $rankPool($primaryPool);
+                    $chosen = $candidates[0]['teacher'] ?? null;
+
+                    if ($chosen === null && $avoidCommittee && !empty($committeeTeachers)) {
+                        $committeeCandidates = $rankPool($committeeTeachers);
+                        $chosen = $committeeCandidates[0]['teacher'] ?? null;
+                        if ($chosen !== null) {
+                            $committeeUsedCount++;
+                            $warnings[] = "لە ڕۆژی {$row['day_name']} ({$row['formatted_date']}) - کاتژمێر {$time} ({$bucket['lab']}) بەهۆی کەمی مامۆستای بەردەست، لە لیژنەی تاقیکردنەوەکان ({$chosen['display_name']}) بۆ چاودێری دانرا.";
+                        }
+                    }
+
+                    if ($chosen !== null) {
+                        $tId = $chosen['id'];
+                        $pickedInSlot[$tId] = true;
+                        $assignedProctorOnDate[$tId] = true;
+                        $totalShifts[$tId] = ($totalShifts[$tId] ?? 0) + 1;
+                        $lastDayIndex[$tId] = $dayIdx;
+                        $lastLab[$tId] = $labKey;
+                        $labHistory[$tId][$labKey] = ($labHistory[$tId][$labKey] ?? 0) + 1;
+                        $filledLabSessions++;
+                    } else {
+                        $warnings[] = "لە ڕۆژی {$row['day_name']} ({$row['formatted_date']}) - کاتژمێر {$time} ({$bucket['lab']}) مامۆستای بەردەست نەدۆزرایەوە بۆ چاودێری.";
+                    }
+
+                    $assignedProctorByLab[$time][$labKey] = $chosen;
+                }
+
+                // Assign 1 fair م.هاوکار per non-Hall lab subject group in this (day, time) slot:
+                // HARD RULES:
+                // 1) Drawn EXCLUSIVELY from teachers excluded from proctoring ($helperTeachers)
+                // 2) Never the subject's own teacher
+                // 3) Never ANY teacher who has an exam (as subject teacher) in this (day, time) slot
+                // 4) Never already assigned in this (day, time) slot
+                $slotHelperBuckets = $helperBuckets[$time] ?? [];
+                if (!empty($slotHelperBuckets)) {
+                    $hasAnyHelperSession = true;
+                }
+                $helperOrder = array_keys($slotHelperBuckets);
+                if ($shuffle) {
+                    shuffle($helperOrder);
+                }
+
+                foreach ($helperOrder as $hbIdx) {
+                    $hBucket = $slotHelperBuckets[$hbIdx];
+                    $hBucketKey = $hBucket['key'];
+                    $hOwnerId = $hBucket['owner_id'];
+
+                    if (empty($helperTeachers)) {
+                        foreach ($hBucket['col_keys'] as $ck) {
+                            $assignedHelperByCol[$ck] = null;
+                        }
+                        continue;
+                    }
+
+                    $candidates = [];
+                    foreach ($helperTeachers as $tId => $teacher) {
+                        // Hard rule 2 & 3: Never the subject's teacher, and NEVER any teacher who has an exam in this time slot
+                        if ($hOwnerId !== null && $tId === $hOwnerId) {
+                            continue;
+                        }
+                        if (isset($ownersInSlot[$tId])) {
+                            continue;
+                        }
+                        // Hard rule 4: Never already assigned in this exact time slot
+                        if (isset($pickedInSlot[$tId])) {
+                            continue;
+                        }
+                        // Optional constraint: If disallowed, skip teachers who have an exam in any other slot today
+                        if (!$allowOtherSlotOnExamDay && isset($dayAllExamOwners[$tId])) {
+                            continue;
+                        }
+
+                        $otherSlotDutyToday = ($avoidSameDayOtherSlot && isset($assignedHelperOnDate[$tId])) ? 1 : 0;
+                        $otherSlotExamToday = ($avoidSameDayOtherSlot && isset($dayAllExamOwners[$tId])) ? 1 : 0;
+                        $consecutiveDay = ($lastDayIndex[$tId] === $dayIdx - 1) ? 1 : 0;
+
+                        $candidates[] = [
+                            'teacher' => $teacher,
+                            'other_slot_duty' => $otherSlotDutyToday,
+                            'other_slot_exam' => $otherSlotExamToday,
+                            'helper_shifts' => $helperShifts[$tId] ?? 0,
+                            'consecutive' => $consecutiveDay,
+                            'rand' => $shuffle ? random_int(1, 100000) : (($tId * 29 + $dayIdx * 13 + crc32($hBucketKey)) % 997),
+                        ];
+                    }
+
+                    usort($candidates, function ($a, $b) {
+                        foreach (['other_slot_duty', 'other_slot_exam', 'helper_shifts', 'consecutive', 'rand'] as $k) {
+                            if ($a[$k] !== $b[$k]) {
+                                return $a[$k] <=> $b[$k];
+                            }
+                        }
+                        return 0;
+                    });
+
+                    $chosenHelper = $candidates[0]['teacher'] ?? null;
+
+                    if ($chosenHelper !== null) {
+                        $htId = $chosenHelper['id'];
+                        $pickedInSlot[$htId] = true;
+                        $assignedHelperOnDate[$htId] = true;
+                        $helperShifts[$htId] = ($helperShifts[$htId] ?? 0) + 1;
+                        $lastDayIndex[$htId] = $dayIdx;
+                    } else {
+                        $warnings[] = "لە ڕۆژی {$row['day_name']} ({$row['formatted_date']}) - کاتژمێر {$time} ({$hBucket['subject_name']}) مامۆستای بەردەست لە لیستی بێبەشکراوەکان (م.هاوکار) نەدۆزرایەوە.";
+                    }
+
+                    foreach ($hBucket['col_keys'] as $ck) {
+                        $assignedHelperByCol[$ck] = $chosenHelper;
+                    }
+                }
+            }
+
+            // Build enriched cells for this day (preserving exact practical schedule columns & adding proctor + helper)
+            $outCells = [];
+            foreach ($columns as $col) {
+                $colKey = (string) ($col['col_key'] ?? (($col['grade_id'] ?? '') . '_' . ($col['group'] ?? 'A')));
+                $cell = $cells[$colKey] ?? null;
+                if (!$cell || empty($cell['subject_name'])) {
+                    $outCells[$colKey] = null;
+                    continue;
+                }
+
+                $time = trim((string) ($cell['time'] ?? ''));
+                $lab = trim((string) ($cell['lab'] ?? ''));
+                $labKey = mb_strtolower($lab !== '' ? $lab : ('col:' . $colKey));
+                $isHall = (bool) preg_match('/^\s*hall\b|هۆڵ/iu', $lab);
+                $proctor = $assignedProctorByLab[$time][$labKey] ?? null;
+                $helper = !$isHall ? ($assignedHelperByCol[$colKey] ?? null) : null;
+
+                $outCells[$colKey] = [
+                    'subject_id' => $cell['subject_id'] ?? null,
+                    'subject_name' => $cell['subject_name'] ?? '',
+                    'time' => $time,
+                    'lab' => $lab,
+                    'shared_lab' => !empty($cell['shared_lab']),
+                    'proctor_id' => $proctor['id'] ?? null,
+                    'proctor_name' => $proctor['display_name'] ?? '',
+                    'proctor_raw_name' => $proctor['name'] ?? '',
+                    'proctor_is_committee' => (bool) ($proctor['is_committee'] ?? false),
+                    'helper_id' => $helper['id'] ?? null,
+                    'helper_name' => $helper['display_name'] ?? '',
+                    'helper_raw_name' => $helper['name'] ?? '',
+                ];
+            }
+
+            $proctoringRows[] = [
+                'date' => $date,
+                'day_name' => $row['day_name'] ?? '',
+                'formatted_date' => $row['formatted_date'] ?? $date,
+                'full_formatted_date' => $row['full_formatted_date'] ?? ($row['formatted_date'] ?? $date),
+                'cells' => $outCells,
+            ];
+        }
+
+        if ($hasAnyHelperSession && empty($helperTeachers)) {
+            $warnings[] = 'هیچ مامۆستایەک وەک «بێبەش لە چاودێری (م.هاوکار)» دیاری نەکراوە، بۆیە خانەکانی م.هاوکار بە بەتاڵی مانەوە.';
+        }
+
+        // Build fairness summary per teacher
+        $teacherSummary = [];
+        $regularShiftCounts = [];
+        foreach ($allTracked as $tId => $teacher) {
+            $count = $totalShifts[$tId] ?? 0;
+            $isHelperPool = (bool) ($teacher['is_helper_pool'] ?? false);
+            if (!$teacher['is_committee'] && !$isHelperPool) {
+                $regularShiftCounts[] = $count;
+            }
+            $teacherSummary[] = [
+                'id' => $tId,
+                'name' => $teacher['name'],
+                'display_name' => $teacher['display_name'],
+                'is_committee' => $teacher['is_committee'],
+                'is_helper_pool' => $isHelperPool,
+                'total_shifts' => $count,
+                'helper_shifts' => $helperShifts[$tId] ?? 0,
+                'exam_days_count' => $examDaysCount[$tId] ?? 0,
+                'per_slot_shifts' => [],
+            ];
+        }
+
+        usort($teacherSummary, function ($a, $b) {
+            $groupA = $a['is_helper_pool'] ? 1 : ($a['is_committee'] ? 2 : 0);
+            $groupB = $b['is_helper_pool'] ? 1 : ($b['is_committee'] ? 2 : 0);
+            if ($groupA !== $groupB) {
+                return $groupA <=> $groupB;
+            }
+            if ($a['is_helper_pool'] && $b['helper_shifts'] !== $a['helper_shifts']) {
+                return $b['helper_shifts'] <=> $a['helper_shifts'];
+            }
+            if ($b['total_shifts'] !== $a['total_shifts']) {
+                return $b['total_shifts'] <=> $a['total_shifts'];
+            }
+            return strcmp($a['name'], $b['name']);
+        });
+
+        $regularMin = !empty($regularShiftCounts) ? min($regularShiftCounts) : 0;
+        $regularMax = !empty($regularShiftCounts) ? max($regularShiftCounts) : 0;
+
+        return [
+            'ok' => true,
+            'message' => empty($warnings)
+                ? 'خشتەی چاودێری پراکتیکی بەپێی تاقیگەکان بە دادپەروەری و بێ هیچ بەریەککەوتنێک دروستکرا.'
+                : 'خشتەی چاودێری پراکتیکی دروستکرا، بەڵام چەند تێبینییەک هەیە.',
+            'warnings' => $warnings,
+            'stats' => [
+                'total_cells' => $totalLabSessions,
+                'filled_cells' => $filledLabSessions,
+                'empty_cells' => max(0, $totalLabSessions - $filledLabSessions),
+                'committee_used_count' => $committeeUsedCount,
+                'regular_min_shifts' => $regularMin,
+                'regular_max_shifts' => $regularMax,
+                'teacher_summary' => $teacherSummary,
+            ],
+            'proctoring_data' => [
+                'layout' => 'practical_proctoring',
+                'labs' => $labsList,
+                'time_slots' => $timeSlotsList,
+                'columns' => $columns,
+                'header_groups' => $headerGroups,
+                'rows' => $proctoringRows,
+                'tables' => [],
+                'notes' => $options['notes'] ?? self::defaultNotes(),
+                'config' => [
                     'add_honorific_prefix' => $addHonorific,
                     'avoid_committee' => $avoidCommittee,
                     'avoid_same_day_other_slot' => $avoidSameDayOtherSlot,

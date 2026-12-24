@@ -34,6 +34,7 @@ const formatTime = (time24) => {
 }
 
 const selectedTimeFilter = ref('all')
+const showSerial = ref(false)
 
 const allTimes = computed(() => {
   const times = new Set()
@@ -191,7 +192,8 @@ const exportToExcel = async () => {
           if (seat?.student) {
             const s = seat.student
             const group = s.group ? ` (${s.group})` : ''
-            rowData[getExcelSeatColumn(col) - 1] = `${s.name}\nقۆناغی ${s.class_name}${group}\nپەیمانگەی ڕانیەی ناحکومی`
+            const serialLine = showSerial.value ? `\nژمارەی سریاڵ: ${s.serial_number || 'نییە'}` : ''
+            rowData[getExcelSeatColumn(col) - 1] = `${s.name}\nقۆناغی ${s.class_name}${group}${serialLine}\nپەیمانگەی ڕانیەی ناحکومی`
           } else {
             rowData[getExcelSeatColumn(col) - 1] = 'بەتاڵە'
           }
@@ -317,6 +319,16 @@ const printPage = () => {
           </div>
 
           <div class="flex items-center gap-4 flex-wrap">
+            <!-- Show Serial Checkbox -->
+            <label class="flex items-center gap-2 px-4 py-2 bg-white border-2 border-purple-300 rounded-lg cursor-pointer select-none font-bold text-purple-800 hover:bg-purple-50 transition-all">
+              <input
+                v-model="showSerial"
+                type="checkbox"
+                class="w-4 h-4 accent-purple-600 cursor-pointer"
+              />
+              <span>پیشاندانی ژمارەی سریاڵ</span>
+            </label>
+
             <!-- Excel Export Button -->
             <button @click="exportToExcel" class="excel-btn">
               <span class="excel-icon">📊</span>
@@ -373,6 +385,9 @@ const printPage = () => {
                     <span v-if="getSeat(timeSlot.seat_map, row, col).student.group" class="group-badge-print">
                       ({{ getSeat(timeSlot.seat_map, row, col).student.group }})
                     </span>
+                  </div>
+                  <div v-if="showSerial" class="serial-info-print">
+                    ژمارەی سریاڵ: {{ getSeat(timeSlot.seat_map, row, col).student.serial_number || 'نییە' }}
                   </div>
                   <div class="institute-print">پەیمانگەی ڕانیەی ناحکومی</div>
                 </div>
@@ -517,6 +532,7 @@ const printPage = () => {
 .student-name-print { font-size: 14px; font-weight: 900; color: #1f2937; line-height: 1.2; }
 .class-info-print { font-size: 12px; font-weight: 800; color: #000000;padding: 2px 4px; border-radius: 4px; display: inline-block; line-height: 1.2; }
 .group-badge-print { font-weight: 900; color: #1e40af; }
+.serial-info-print { font-size: 11px; font-weight: 700; color: #1f2937; line-height: 1.2; }
 .institute-print { font-size: 12px; color: #00030a; line-height: 1.2; margin-top: 2px; font-weight: 600; }
 .page-footer { text-align: center; color: #4b5563; font-size: 12px; font-weight: 600; }
 

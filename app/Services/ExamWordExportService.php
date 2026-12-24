@@ -26,6 +26,10 @@ class ExamWordExportService
     public function exportScheduleDocx(ExamSchedule $schedule): string
     {
         $data = $schedule->schedule_data ?? [];
+        if (($data['layout'] ?? '') === 'practical_grid') {
+            return $this->exportPracticalScheduleDocx($schedule);
+        }
+
         $columns = $data['columns'] ?? [];
         $headerGroups = $data['header_groups'] ?? ['has_sub_header' => false, 'groups' => []];
         $hasSubHeader = (bool) ($headerGroups['has_sub_header'] ?? false);
@@ -249,12 +253,271 @@ class ExamWordExportService
     }
 
     /**
-     * 2. Proctoring Schedule (A3 Landscape, exact 1 page per time slot)
+     * 1b. Practical Exam Schedule (A3 Landscape, exact 1-page fit matching عەمەلی وەرزی یەکەم.docx)
+     */
+    public function exportPracticalScheduleDocx(ExamSchedule $schedule): string
+    {
+        $data = $schedule->schedule_data ?? [];
+        $columns = $data['columns'] ?? [];
+        $headerGroups = $data['header_groups'] ?? ['has_sub_header' => true, 'groups' => []];
+        $groups = $headerGroups['groups'] ?? [];
+        $rows = $data['rows'] ?? [];
+        $notes = array_values(array_filter($data['notes'] ?? [], fn ($n) => trim((string) $n) !== ''));
+
+        $contentW = self::A3_W - (2 * self::MARGIN);
+        $targetH = self::A3_H - (2 * self::MARGIN) - self::SAFETY_TWIPS;
+
+        // Column widths: Day col = 6% (compact stacked date/day), remaining split equally across group columns
+        $colCount = max(1, count($columns));
+        $dayColW = (int) round($contentW * 0.06);
+        $remW = $contentW - $dayColW;
+        $groupColW = (int) floor($remW / $colCount);
+        $colWidths = [$dayColW];
+        for ($i = 0; $i < $colCount; $i++) {
+            $colWidths[] = ($i === $colCount - 1) ? ($remW - $groupColW * ($colCount - 1)) : $groupColW;
+        }
+
+        // 1. Institute name (dark green #2B4C27) + Green title banner (#C5E0B4)
+        $body = $this->pXml((string) $schedule->institute_name, [
+            'size' => 21.0,
+            'line' => 450,
+            'color' => '2B4C27',
+            'align' => 'center',
+            'spaceAfter' => 35,
+            'dir' => 'rtl',
+        ]);
+        $titleBannerRow = $this->trXml([
+            $this->cellXml(
+                $this->pXml((string) $schedule->title, [
+                    'size' => 14.5,
+                    'line' => 320,
+                    'color' => '111827',
+                    'align' => 'center',
+                    'dir' => 'rtl',
+                ]),
+                $contentW,
+                ['fill' => 'C5E0B4', 'padV' => 45, 'padH' => 80]
+            ),
+        ], 450, false, true);
+        $body .= $this->tableXml([$contentW], $titleBannerRow, '84A972', '84A972');
+        $body .= $this->spacerP(50);
+        $usedH = 1020;
+
+        // 2. Table header rows
+        $th1H = 500;
+        $th2H = 400;
+        $usedH += $th1H + $th2H;
+
+        // 3. Red notes block below table
+        $noteFont = 11.5;
+        $noteLineH = 280;
+        $notesH = 0;
+        if (!empty($notes)) {
+            $noteLines = 1; // تێبینی/
+            foreach ($notes as $n) {
+                $noteLines += $this->estimateWrappedLines($n, $contentW, $noteFont, 60);
+            }
+            $notesH = ($noteLines * $noteLineH) + 120;
+            $usedH += $notesH;
+        }
+
+        // 4. Exact heights for 3 sub-rows per exam day (subject / time / lab)
+        $dayCount = max(1, count($rows));
+        $totalTableRows = ($dayCount * 3) + 2;
+        $borderOverhead = ($totalTableRows * self::ROW_BORDER_TWIPS) + 100;
+        $availBody = max(2400, $targetH - $usedH - $borderOverhead);
+        $perDayH = max(720, (int) floor($availBody / $dayCount));
+
+        $subRow1H = max(300, (int) round($perDayH * 0.44));
+        $subRow2H = max(210, (int) round($perDayH * 0.28));
+        $subRow3H = max(210, $perDayH - $subRow1H - $subRow2H);
+
+        $padV = 12;
+        $padH = 20;
+        $maxSubFont = $colCount <= 12 ? 12.5 : ($colCount <= 18 ? 11.0 : 10.0);
+        $metaFont = $colCount <= 12 ? 11.5 : ($colCount <= 18 ? 10.5 : 9.5);
+
+        $rowsXml = '';
+
+        // Header Row 1: Navy "کات و بەروار" + Pastel stage headers
+        $headerCells1 = [
+            $this->cellXml(
+                $this->pXml('کات و بەروار', ['size' => 11.5, 'line' => 260, 'color' => 'FFFFFF', 'dir' => 'rtl']),
+                $colWidths[0],
+                ['fill' => '1F3864', 'vMerge' => 'restart', 'padV' => 20, 'padH' => 24]
+            ),
+        ];
+        $colCursor = 1;
+        foreach ($groups as $group) {
+            $span = max(1, (int) ($group['colspan'] ?? 1));
+            $spanW = 0;
+            for ($k = 0; $k < $span; $k++) {
+                $spanW += $colWidths[$colCursor + $k] ?? $groupColW;
+            }
+            $colCursor += $span;
+            $bg = $this->cleanHex($group['header_bg'] ?? null, 'DEEAF6');
+            $fg = $this->cleanHex($group['header_text'] ?? null, '111827');
+            $gTitle = $this->normalizeInlineText((string) ($group['title'] ?? ''));
+            [$fPt, $lTw] = $this->fitTextInBox($gTitle, $spanW, $th1H, 12.0, 16, 20, 8.5);
+            $headerCells1[] = $this->cellXml(
+                $this->pXml($gTitle, ['size' => $fPt, 'line' => $lTw, 'color' => $fg]),
+                $spanW,
+                [
+                    'fill' => $bg,
+                    'gridSpan' => $span > 1 ? $span : null,
+                    'padV' => 16,
+                    'padH' => 20,
+                ]
+            );
+        }
+        $rowsXml .= $this->trXml($headerCells1, $th1H, true, true);
+
+        // Header Row 2: Continued navy cell + group sub-headers (A, B, ..., سایبەر, ژیری)
+        $headerCells2 = [
+            $this->cellXml('', $colWidths[0], ['fill' => '1F3864', 'vMerge' => 'continue']),
+        ];
+        $colCursor = 1;
+        foreach ($groups as $group) {
+            foreach ($group['columns'] ?? [] as $subCol) {
+                $w = $colWidths[$colCursor] ?? $groupColW;
+                $colCursor++;
+                $bg = $this->cleanHex($subCol['header_bg'] ?? ($subCol['bg_color'] ?? null), 'DEEAF6');
+                $fg = $this->cleanHex($subCol['header_text'] ?? null, '111827');
+                $label = $this->normalizeInlineText((string) ($subCol['sub_label'] ?? $subCol['group'] ?? ''));
+                [$fPt, $lTw] = $this->fitTextInBox($label, $w, $th2H, 11.0, 12, 16, 8.0);
+                $headerCells2[] = $this->cellXml(
+                    $this->pXml($label, ['size' => $fPt, 'line' => $lTw, 'color' => $fg]),
+                    $w,
+                    [
+                        'fill' => $bg,
+                        'padV' => 12,
+                        'padH' => 16,
+                        'borderBottom' => ['val' => 'single', 'sz' => 12, 'color' => '1F3864'],
+                    ]
+                );
+            }
+        }
+        $rowsXml .= $this->trXml($headerCells2, $th2H, true, true);
+
+        // Data Rows: 3 sub-rows per exam day
+        $dayDividerBorder = ['val' => 'single', 'sz' => 14, 'color' => '1F3864'];
+        foreach ($rows as $row) {
+            $pShortDate = !empty($row['date'])
+                ? \Carbon\Carbon::parse($row['date'])->format('j/n')
+                : (string) ($row['formatted_date'] ?? '');
+            $dayNameOnly = $this->normalizeInlineText((string) ($row['day_name'] ?? ''));
+            $halfDayH = max(140, (int) floor(($subRow1H - (2 * $padV) - 10) / 2));
+            [$dtFont, $dtLine] = $this->fitTextInBox($pShortDate, $colWidths[0], $halfDayH + 10, 11.0, 2, $padH, 8.0);
+            [$dnFont, $dnLine] = $this->fitTextInBox($dayNameOnly, $colWidths[0], $halfDayH + 10, 11.0, 2, $padH, 8.0);
+            $dayCellContent = $this->pXml($pShortDate, ['size' => $dtFont, 'line' => min($halfDayH, $dtLine), 'color' => 'FFFFFF', 'dir' => 'ltr'])
+                . $this->pXml($dayNameOnly, ['size' => $dnFont, 'line' => min($halfDayH, $dnLine), 'color' => 'FFFFFF', 'dir' => 'rtl']);
+
+            // Sub-row 1: Date (top) + Day (below) | Subject Names
+            $r1Cells = [
+                $this->cellXml(
+                    $dayCellContent,
+                    $colWidths[0],
+                    ['fill' => '1F3864', 'padV' => $padV, 'padH' => $padH]
+                ),
+            ];
+            // Sub-row 2: کات | Times
+            $r2Cells = [
+                $this->cellXml(
+                    $this->pXml('کات', ['size' => 10.5, 'line' => min($subRow2H - 14, 240), 'color' => 'FFFFFF', 'dir' => 'rtl']),
+                    $colWidths[0],
+                    ['fill' => '1F3864', 'padV' => $padV, 'padH' => $padH]
+                ),
+            ];
+            // Sub-row 3: LAB تاقیگە | Labs
+            $r3Cells = [
+                $this->cellXml(
+                    $this->pXml('LAB تاقیگە', ['size' => 10.0, 'line' => min($subRow3H - 14, 230), 'color' => 'FFFFFF', 'dir' => 'rtl']),
+                    $colWidths[0],
+                    ['fill' => '1F3864', 'padV' => $padV, 'padH' => $padH, 'borderBottom' => $dayDividerBorder]
+                ),
+            ];
+
+            foreach ($columns as $cIdx => $col) {
+                $cKey = (string) ($col['col_key'] ?? (($col['grade_id'] ?? '') . '_' . ($col['group'] ?? 'A')));
+                $cell = $row['cells'][$cKey] ?? null;
+                $bg = $this->cleanHex($col['bg_color'] ?? null, 'FFFFFF');
+                $w = $colWidths[$cIdx + 1];
+
+                $subName = self::practicalSubjectShortName(
+                    $this->normalizeInlineText((string) ($cell['subject_name'] ?? ($cell['subjects'][0]['name'] ?? '')))
+                );
+                $timeVal = $this->normalizeInlineText((string) ($cell['time'] ?? ''));
+                $labVal = $this->normalizeInlineText((string) ($cell['lab'] ?? ''));
+
+                if ($subName !== '') {
+                    [$fPt, $lTw] = $this->fitTextInBox($subName, $w, $subRow1H, $maxSubFont, $padV, $padH, 8.0);
+                    $r1Inner = $this->pXml($subName, ['size' => $fPt, 'line' => $lTw, 'color' => '111827']);
+                } else {
+                    $r1Inner = $this->emptyCellP();
+                }
+
+                if ($timeVal !== '') {
+                    [$tPt, $tLine] = $this->fitTextInBox($timeVal, $w, $subRow2H, $metaFont, $padV, $padH, 8.0);
+                    $r2Inner = $this->pXml($timeVal, ['size' => $tPt, 'line' => $tLine, 'color' => '111827', 'dir' => 'ltr']);
+                } else {
+                    $r2Inner = $this->emptyCellP();
+                }
+
+                if ($labVal !== '') {
+                    [$lbPt, $lbLine] = $this->fitTextInBox($labVal, $w, $subRow3H, $metaFont, $padV, $padH, 8.0);
+                    $r3Inner = $this->pXml($labVal, ['size' => $lbPt, 'line' => $lbLine, 'color' => '1E293B', 'dir' => 'ltr']);
+                } else {
+                    $r3Inner = $this->emptyCellP();
+                }
+
+                $r1Cells[] = $this->cellXml($r1Inner, $w, ['fill' => $bg, 'padV' => $padV, 'padH' => $padH]);
+                $r2Cells[] = $this->cellXml($r2Inner, $w, ['fill' => $bg, 'padV' => $padV, 'padH' => $padH]);
+                $r3Cells[] = $this->cellXml($r3Inner, $w, ['fill' => $bg, 'padV' => $padV, 'padH' => $padH, 'borderBottom' => $dayDividerBorder]);
+            }
+
+            $rowsXml .= $this->trXml($r1Cells, $subRow1H, false, true);
+            $rowsXml .= $this->trXml($r2Cells, $subRow2H, false, true);
+            $rowsXml .= $this->trXml($r3Cells, $subRow3H, false, true);
+        }
+
+        $body .= $this->tableXml($colWidths, $rowsXml, '1F3864', '475569');
+
+        // Footer Red Notes (تێبینی/)
+        if (!empty($notes)) {
+            $body .= $this->spacerP(60);
+            $body .= $this->pXml('تێبینی/', [
+                'size' => $noteFont,
+                'line' => $noteLineH,
+                'color' => 'DC2626',
+                'align' => 'right',
+                'spaceAfter' => 20,
+                'dir' => 'rtl',
+            ]);
+            foreach ($notes as $n) {
+                $body .= $this->pXml($n, [
+                    'size' => $noteFont,
+                    'line' => $noteLineH,
+                    'color' => 'DC2626',
+                    'align' => 'right',
+                    'spaceAfter' => 15,
+                    'dir' => 'rtl',
+                ]);
+            }
+        }
+
+        return $this->buildDocx($body, self::A3_W, self::A3_H, true, self::MARGIN);
+    }
+
+    /**
+     * 2. Proctoring Schedule (A3 Landscape, exact 1 page per time slot, or 1-page practical 5-row grid)
      */
     public function exportProctoringDocx(ExamSchedule $schedule): string
     {
         $data = $schedule->schedule_data ?? [];
         $proctoring = $data['proctoring'] ?? ['tables' => [], 'notes' => []];
+        if (($proctoring['layout'] ?? '') === 'practical_proctoring') {
+            return $this->exportPracticalProctoringDocx($schedule);
+        }
         $tables = $proctoring['tables'] ?? [];
         $notes = array_values(array_filter($proctoring['notes'] ?? [], fn ($n) => trim((string) $n) !== ''));
 
@@ -380,6 +643,276 @@ class ExamWordExportService
                 }
                 $nRow = $this->trXml([$this->cellXml($nInner, $contentW, ['fill' => 'F8FAFC', 'padV' => 50, 'padH' => 110])], $notesBoxH, false, true);
                 $body .= $this->tableXml([$contentW], $nRow, 'CBD5E1', 'CBD5E1');
+            }
+        }
+
+        return $this->buildDocx($body, self::A3_W, self::A3_H, true, self::MARGIN);
+    }
+
+    /**
+     * 2b. Practical Proctoring Schedule (A3 Landscape, exact 1-page fit matching خشتەی پڕاکتیکی چاودێری.docx)
+     * 5 sub-rows per exam day: Subject / کات / LAB تاقیگە / م.چاودێر / م.هاوکار (with merged helper spans).
+     */
+    public function exportPracticalProctoringDocx(ExamSchedule $schedule): string
+    {
+        $data = $schedule->schedule_data ?? [];
+        $proctoring = $data['proctoring'] ?? [];
+        $columns = $proctoring['columns'] ?? ($data['columns'] ?? []);
+        $headerGroups = $proctoring['header_groups'] ?? ($data['header_groups'] ?? ['has_sub_header' => true, 'groups' => []]);
+        $groups = $headerGroups['groups'] ?? [];
+        $rows = $proctoring['rows'] ?? [];
+        $notes = array_values(array_filter($proctoring['notes'] ?? [], fn ($n) => trim((string) $n) !== ''));
+
+        $contentW = self::A3_W - (2 * self::MARGIN);
+        $targetH = self::A3_H - (2 * self::MARGIN) - self::SAFETY_TWIPS;
+
+        if (empty($rows) || empty($columns)) {
+            $body = $this->pXml('هیچ خشتەیەکی چاودێری پراکتیکی پاشەکەوت نەکراوە.', ['size' => 13, 'line' => 300]);
+            return $this->buildDocx($body, self::A3_W, self::A3_H, true, self::MARGIN);
+        }
+
+        // Column widths: Day col = 6%, remaining split equally across group columns
+        $colCount = max(1, count($columns));
+        $dayColW = (int) round($contentW * 0.06);
+        $remW = $contentW - $dayColW;
+        $groupColW = (int) floor($remW / $colCount);
+        $colWidths = [$dayColW];
+        for ($i = 0; $i < $colCount; $i++) {
+            $colWidths[] = ($i === $colCount - 1) ? ($remW - $groupColW * ($colCount - 1)) : $groupColW;
+        }
+
+        // Centered Title with "چاودێری" in red (#DC2626) matching خشتەی پڕاکتیکی چاودێری.docx
+        $rawTitle = trim((string) $schedule->title);
+        $titlePrefix = 'خشتەی ';
+        $titleRest = str_starts_with($rawTitle, 'خشتەی ')
+            ? mb_substr($rawTitle, mb_strlen('خشتەی '))
+            : $rawTitle;
+        $halfPts = (int) round(19.0 * 2);
+        $makeRun = function (string $txt, string $color) use ($halfPts): string {
+            return '<w:r><w:rPr>'
+                . '<w:rFonts w:ascii="' . self::FONT . '" w:hAnsi="' . self::FONT . '" w:cs="' . self::FONT . '" w:eastAsia="' . self::FONT . '"/>'
+                . '<w:b/><w:bCs/>'
+                . '<w:color w:val="' . $color . '"/>'
+                . '<w:sz w:val="' . $halfPts . '"/><w:szCs w:val="' . $halfPts . '"/>'
+                . '<w:rtl/>'
+                . '</w:rPr><w:t xml:space="preserve">' . $this->esc($txt) . '</w:t></w:r>';
+        };
+        $body = '<w:p><w:pPr><w:bidi/><w:jc w:val="center"/>'
+            . '<w:spacing w:before="0" w:after="60" w:line="420" w:lineRule="exact"/>'
+            . '</w:pPr>'
+            . $makeRun($titlePrefix, '111827')
+            . $makeRun('چاودێری ', 'DC2626')
+            . $makeRun($titleRest, '111827')
+            . '</w:p>';
+        $usedH = 520;
+
+        // Table header rows
+        $th1H = 440;
+        $th2H = 360;
+        $usedH += $th1H + $th2H;
+
+        // Optional compact notes footer
+        $noteFont = 9.5;
+        $noteLineH = 220;
+        $notesH = 0;
+        if (!empty($notes)) {
+            $notesH = ((count($notes) + 1) * $noteLineH) + 80;
+            $usedH += $notesH;
+        }
+
+        // Exact heights for 5 sub-rows per exam day so ALL rows stay strictly on 1 A3 page
+        $dayCount = max(1, count($rows));
+        $totalTableRows = ($dayCount * 5) + 2;
+        $borderOverhead = ($totalTableRows * self::ROW_BORDER_TWIPS) + 120;
+        $availBody = max(3200, $targetH - $usedH - $borderOverhead);
+        $perDayH = max(860, (int) floor($availBody / $dayCount));
+
+        $subRow1H = max(220, (int) round($perDayH * 0.27)); // Subject
+        $subRow2H = max(155, (int) round($perDayH * 0.17)); // Time
+        $subRow3H = max(155, (int) round($perDayH * 0.17)); // Lab
+        $subRow4H = max(175, (int) round($perDayH * 0.20)); // م.چاودێر
+        $subRow5H = max(155, $perDayH - $subRow1H - $subRow2H - $subRow3H - $subRow4H); // م.هاوکار
+
+        $padV = 8;
+        $padH = 16;
+        $maxSubFont = $colCount <= 12 ? 11.0 : ($colCount <= 18 ? 9.8 : 8.8);
+        $metaFont = $colCount <= 12 ? 10.2 : ($colCount <= 18 ? 9.2 : 8.4);
+
+        $rowsXml = '';
+
+        // Header Row 1: Navy "کات و بەروار" + Pastel stage headers
+        $headerCells1 = [
+            $this->cellXml(
+                $this->pXml('کات و بەروار', ['size' => 10.5, 'line' => 230, 'color' => 'FFFFFF', 'dir' => 'rtl']),
+                $colWidths[0],
+                ['fill' => '1F3864', 'vMerge' => 'restart', 'padV' => 14, 'padH' => 18]
+            ),
+        ];
+        $colCursor = 1;
+        foreach ($groups as $group) {
+            $span = max(1, (int) ($group['colspan'] ?? 1));
+            $spanW = 0;
+            for ($k = 0; $k < $span; $k++) {
+                $spanW += $colWidths[$colCursor + $k] ?? $groupColW;
+            }
+            $colCursor += $span;
+            $bg = $this->cleanHex($group['header_bg'] ?? null, 'DEEAF6');
+            $fg = $this->cleanHex($group['header_text'] ?? null, '111827');
+            $gTitle = $this->normalizeInlineText((string) ($group['title'] ?? ''));
+            [$fPt, $lTw] = $this->fitTextInBox($gTitle, $spanW, $th1H, 11.5, 12, 16, 8.0);
+            $headerCells1[] = $this->cellXml(
+                $this->pXml($gTitle, ['size' => $fPt, 'line' => $lTw, 'color' => $fg]),
+                $spanW,
+                ['fill' => $bg, 'gridSpan' => $span > 1 ? $span : null, 'padV' => 12, 'padH' => 16]
+            );
+        }
+        $rowsXml .= $this->trXml($headerCells1, $th1H, true, true);
+
+        // Header Row 2: Continued navy cell + group sub-headers
+        $headerCells2 = [
+            $this->cellXml('', $colWidths[0], ['fill' => '1F3864', 'vMerge' => 'continue']),
+        ];
+        $colCursor = 1;
+        foreach ($groups as $group) {
+            foreach ($group['columns'] ?? [] as $subCol) {
+                $w = $colWidths[$colCursor] ?? $groupColW;
+                $colCursor++;
+                $bg = $this->cleanHex($subCol['header_bg'] ?? ($subCol['bg_color'] ?? null), 'DEEAF6');
+                $fg = $this->cleanHex($subCol['header_text'] ?? null, '111827');
+                $label = $this->normalizeInlineText((string) ($subCol['sub_label'] ?? $subCol['group'] ?? ''));
+                [$fPt, $lTw] = $this->fitTextInBox($label, $w, $th2H, 10.5, 10, 14, 7.5);
+                $headerCells2[] = $this->cellXml(
+                    $this->pXml($label, ['size' => $fPt, 'line' => $lTw, 'color' => $fg]),
+                    $w,
+                    ['fill' => $bg, 'padV' => 10, 'padH' => 14, 'borderBottom' => ['val' => 'single', 'sz' => 12, 'color' => '1F3864']]
+                );
+            }
+        }
+        $rowsXml .= $this->trXml($headerCells2, $th2H, true, true);
+
+        $dayDividerBorder = ['val' => 'single', 'sz' => 14, 'color' => '1F3864'];
+
+        foreach ($rows as $row) {
+            $rowCells = $row['cells'] ?? [];
+            $pShortDate = !empty($row['date'])
+                ? \Carbon\Carbon::parse($row['date'])->format('j/n')
+                : (string) ($row['formatted_date'] ?? '');
+            $dayNameOnly = $this->normalizeInlineText((string) ($row['day_name'] ?? ''));
+            $halfDayH = max(110, (int) floor(($subRow1H - (2 * $padV) - 6) / 2));
+            [$dtFont, $dtLine] = $this->fitTextInBox($pShortDate, $colWidths[0], $halfDayH + 8, 9.5, 2, $padH, 7.0);
+            [$dnFont, $dnLine] = $this->fitTextInBox($dayNameOnly, $colWidths[0], $halfDayH + 8, 9.5, 2, $padH, 7.0);
+            $dayCellContent = $this->pXml($pShortDate, ['size' => $dtFont, 'line' => min($halfDayH, $dtLine), 'color' => 'FFFFFF', 'dir' => 'ltr'])
+                . $this->pXml($dayNameOnly, ['size' => $dnFont, 'line' => min($halfDayH, $dnLine), 'color' => 'FFFFFF', 'dir' => 'rtl']);
+
+            $r1Cells = [$this->cellXml($dayCellContent, $colWidths[0], ['fill' => '1F3864', 'padV' => $padV, 'padH' => $padH])];
+            $r2Cells = [$this->cellXml($this->pXml('کات', ['size' => 9.5, 'line' => min($subRow2H - 10, 200), 'color' => 'FFFFFF', 'dir' => 'rtl']), $colWidths[0], ['fill' => '1F3864', 'padV' => $padV, 'padH' => $padH])];
+            $r3Cells = [$this->cellXml($this->pXml('LAB تاقیگە', ['size' => 9.0, 'line' => min($subRow3H - 10, 195), 'color' => 'FFFFFF', 'dir' => 'rtl']), $colWidths[0], ['fill' => '1F3864', 'padV' => $padV, 'padH' => $padH])];
+            $r4Cells = [$this->cellXml($this->pXml('م.چاودێر', ['size' => 9.0, 'line' => min($subRow4H - 10, 200), 'color' => 'FFFFFF', 'dir' => 'rtl']), $colWidths[0], ['fill' => '1F3864', 'padV' => $padV, 'padH' => $padH])];
+            $r5Cells = [$this->cellXml($this->pXml('م.هاوکار', ['size' => 9.0, 'line' => min($subRow5H - 10, 200), 'color' => 'FFFFFF', 'dir' => 'rtl']), $colWidths[0], ['fill' => '1F3864', 'padV' => $padV, 'padH' => $padH, 'borderBottom' => $dayDividerBorder])];
+
+            foreach ($columns as $cIdx => $col) {
+                $cKey = (string) ($col['col_key'] ?? (($col['grade_id'] ?? '') . '_' . ($col['group'] ?? 'A')));
+                $cell = $rowCells[$cKey] ?? null;
+                $bg = $this->cleanHex($col['bg_color'] ?? null, 'FFFFFF');
+                $w = $colWidths[$cIdx + 1];
+
+                $subName = self::practicalSubjectShortName(
+                    $this->normalizeInlineText((string) ($cell['subject_name'] ?? ''))
+                );
+                $timeVal = $this->normalizeInlineText((string) ($cell['time'] ?? ''));
+                $labVal = $this->normalizeInlineText((string) ($cell['lab'] ?? ''));
+                $proctorVal = $this->shortProctorName((string) ($cell['proctor_name'] ?? ''));
+
+                if ($subName !== '') {
+                    [$fPt, $lTw] = $this->fitTextInBox($subName, $w, $subRow1H, $maxSubFont, $padV, $padH, 7.0);
+                    $r1Inner = $this->pXml($subName, ['size' => $fPt, 'line' => $lTw, 'color' => '111827']);
+                } else {
+                    $r1Inner = $this->emptyCellP();
+                }
+
+                if ($timeVal !== '') {
+                    [$tPt, $tLine] = $this->fitTextInBox($timeVal, $w, $subRow2H, $metaFont, $padV, $padH, 7.0);
+                    $r2Inner = $this->pXml($timeVal, ['size' => $tPt, 'line' => $tLine, 'color' => '111827', 'dir' => 'ltr']);
+                } else {
+                    $r2Inner = $this->emptyCellP();
+                }
+
+                if ($labVal !== '') {
+                    [$lbPt, $lbLine] = $this->fitTextInBox($labVal, $w, $subRow3H, $metaFont, $padV, $padH, 7.0);
+                    $r3Inner = $this->pXml($labVal, ['size' => $lbPt, 'line' => $lbLine, 'color' => '1E293B', 'dir' => 'ltr']);
+                } else {
+                    $r3Inner = $this->emptyCellP();
+                }
+
+                if ($proctorVal !== '') {
+                    [$pPt, $pLine] = $this->fitTextInBox($proctorVal, $w, $subRow4H, $metaFont, $padV, $padH, 7.0);
+                    $r4Inner = $this->pXml($proctorVal, ['size' => $pPt, 'line' => $pLine, 'color' => '0F172A', 'dir' => 'rtl']);
+                } else {
+                    $r4Inner = $this->emptyCellP();
+                }
+
+                $r1Cells[] = $this->cellXml($r1Inner, $w, ['fill' => $bg, 'padV' => $padV, 'padH' => $padH]);
+                $r2Cells[] = $this->cellXml($r2Inner, $w, ['fill' => $bg, 'padV' => $padV, 'padH' => $padH]);
+                $r3Cells[] = $this->cellXml($r3Inner, $w, ['fill' => $bg, 'padV' => $padV, 'padH' => $padH]);
+                $r4Cells[] = $this->cellXml($r4Inner, $w, ['fill' => 'FFFFFF', 'padV' => $padV, 'padH' => $padH]);
+            }
+
+            // Row 5 (م.هاوکار): merge consecutive columns sharing the same non-empty helper & same time
+            $nCols = count($columns);
+            $ci = 0;
+            while ($ci < $nCols) {
+                $ck = (string) ($columns[$ci]['col_key'] ?? (($columns[$ci]['grade_id'] ?? '') . '_' . ($columns[$ci]['group'] ?? 'A')));
+                $cell = $rowCells[$ck] ?? null;
+                $helperVal = $this->shortProctorName((string) ($cell['helper_name'] ?? ''));
+                $timeVal = trim((string) ($cell['time'] ?? ''));
+                $span = 1;
+                if ($helperVal !== '') {
+                    while ($ci + $span < $nCols) {
+                        $nck = (string) ($columns[$ci + $span]['col_key'] ?? (($columns[$ci + $span]['grade_id'] ?? '') . '_' . ($columns[$ci + $span]['group'] ?? 'A')));
+                        $nCell = $rowCells[$nck] ?? null;
+                        $nHelper = $this->shortProctorName((string) ($nCell['helper_name'] ?? ''));
+                        $nTime = trim((string) ($nCell['time'] ?? ''));
+                        if ($nHelper === $helperVal && $nTime === $timeVal) {
+                            $span++;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                $spanW = 0;
+                for ($k = 0; $k < $span; $k++) {
+                    $spanW += $colWidths[$ci + $k + 1] ?? $groupColW;
+                }
+                if ($helperVal !== '') {
+                    [$hPt, $hLine] = $this->fitTextInBox($helperVal, $spanW, $subRow5H, $metaFont, $padV, $padH, 7.0);
+                    $r5Inner = $this->pXml($helperVal, ['size' => $hPt, 'line' => $hLine, 'color' => '0F172A', 'dir' => 'rtl']);
+                } else {
+                    $r5Inner = $this->emptyCellP();
+                }
+                $r5Cells[] = $this->cellXml($r5Inner, $spanW, [
+                    'fill' => 'FFFFFF',
+                    'gridSpan' => $span > 1 ? $span : null,
+                    'padV' => $padV,
+                    'padH' => $padH,
+                    'borderBottom' => $dayDividerBorder,
+                ]);
+                $ci += $span;
+            }
+
+            $rowsXml .= $this->trXml($r1Cells, $subRow1H, false, true);
+            $rowsXml .= $this->trXml($r2Cells, $subRow2H, false, true);
+            $rowsXml .= $this->trXml($r3Cells, $subRow3H, false, true);
+            $rowsXml .= $this->trXml($r4Cells, $subRow4H, false, true);
+            $rowsXml .= $this->trXml($r5Cells, $subRow5H, false, true);
+        }
+
+        $body .= $this->tableXml($colWidths, $rowsXml, '1F3864', '475569');
+
+        if (!empty($notes)) {
+            $body .= $this->spacerP(40);
+            $body .= $this->pXml('تێبینی:', ['size' => $noteFont, 'line' => $noteLineH, 'color' => '1E3A5F', 'align' => 'right', 'dir' => 'rtl']);
+            foreach ($notes as $n) {
+                $body .= $this->pXml('• ' . $n, ['size' => $noteFont, 'line' => $noteLineH, 'color' => '1E293B', 'align' => 'right', 'dir' => 'rtl']);
             }
         }
 
@@ -685,9 +1218,10 @@ class ExamWordExportService
         $logoXml = $this->logoParagraphXml($logoRel, 85, 85, 40, 80);
 
         $bandWidth = (int) round($contentW * 0.72);
+        $examTypeLabel = $schedule->examTypeLabel();
         $bands = [
             ['text' => (string) $schedule->institute_name, 'fill' => 'D6E2F0', 'color' => '1E3A5F', 'size' => 14.5, 'line' => 310, 'padV' => 55],
-            ['text' => 'تاقیـکـردنــەوەی تیۆری نیوەی وەرزی یەکەم', 'fill' => 'DFF0D8', 'color' => '3A6B2A', 'size' => 14.5, 'line' => 310, 'padV' => 55],
+            ['text' => "تاقیـکـردنــەوەی {$examTypeLabel} نیوەی وەرزی یەکەم", 'fill' => 'DFF0D8', 'color' => '3A6B2A', 'size' => 14.5, 'line' => 310, 'padV' => 55],
         ];
         if ($yearText !== '') {
             $bands[] = ['text' => $yearText, 'fill' => 'FFF2CC', 'color' => '7A5612', 'size' => 14.5, 'line' => 310, 'padV' => 55];
@@ -1021,9 +1555,10 @@ class ExamWordExportService
         $logoXml = $this->logoParagraphXml($logoRel, 92, 92, 60, 110);
 
         $bandWidth = (int) round($contentW * 0.84);
+        $examTypeLabel = $schedule->examTypeLabel();
         $bands = [
             ['text' => (string) $schedule->institute_name, 'fill' => 'D6E2F0', 'color' => '1E3A5F', 'size' => 18.0, 'line' => 410, 'padV' => 100],
-            ['text' => 'تاقیـکـردنــەوەی تیۆری نیوەی وەرزی یەکەم', 'fill' => 'DFF0D8', 'color' => '3A6B2A', 'size' => 18.0, 'line' => 410, 'padV' => 100],
+            ['text' => "تاقیـکـردنــەوەی {$examTypeLabel} نیوەی وەرزی یەکەم", 'fill' => 'DFF0D8', 'color' => '3A6B2A', 'size' => 18.0, 'line' => 410, 'padV' => 100],
         ];
         if ($yearText !== '') {
             $bands[] = ['text' => $yearText, 'fill' => 'FFF2CC', 'color' => '7A5612', 'size' => 18.0, 'line' => 410, 'padV' => 100];
@@ -1398,7 +1933,7 @@ class ExamWordExportService
                 'spaceBefore' => 40,
                 'spaceAfter' => 60,
             ]);
-            $headerInner .= $this->pXml('تاقیکردنەوەی تیۆری', [
+            $headerInner .= $this->pXml('تاقیکردنەوەی ' . $schedule->examTypeLabel(), [
                 'size' => 27.0,
                 'line' => 590,
                 'color' => '0F172A',
@@ -1566,9 +2101,10 @@ class ExamWordExportService
         $timeBandFill = $isSecondSlot ? 'D6E2F0' : 'CEE5C1';
 
         $bandWidth = (int) round($contentW * 0.84);
+        $examTypeLabel = $schedule->examTypeLabel();
         $bands = [
             ['text' => (string) $schedule->institute_name, 'fill' => 'D6E2F0', 'color' => '1E3A5F', 'size' => 17.5, 'line' => 400, 'padV' => 95],
-            ['text' => 'تاقیکردنەوەی تیۆری نیوەی وەرزی یەکەم', 'fill' => 'DFF0D8', 'color' => '3A6B2A', 'size' => 17.5, 'line' => 400, 'padV' => 95],
+            ['text' => "تاقیکردنەوەی {$examTypeLabel} نیوەی وەرزی یەکەم", 'fill' => 'DFF0D8', 'color' => '3A6B2A', 'size' => 17.5, 'line' => 400, 'padV' => 95],
         ];
         if ($hasYear) {
             $bands[] = ['text' => $yearText, 'fill' => 'FFF2CC', 'color' => '7A5612', 'size' => 17.5, 'line' => 400, 'padV' => 95];
@@ -2012,6 +2548,39 @@ class ExamWordExportService
         return [$minFontPt, min((int) round($minFontPt * 20.0 * 1.22), $lineH)];
     }
 
+    public static function practicalSubjectShortName(string $name): string
+    {
+        $normalized = trim((string) preg_replace('/\s+/u', ' ', $name));
+        if ($normalized === '') {
+            return '';
+        }
+
+        $key = mb_strtolower($normalized, 'UTF-8');
+        static $map = [
+            'file management (windows)' => 'Windows',
+            'basic concepts of it' => 'ICT',
+            'cybersecurity & os fundamentals' => 'OS',
+            'word processing' => 'Word',
+            'databases (ms access)' => 'Access',
+            'multimedia & digital imaging' => 'Adobe',
+            'presentation (ms power point)' => 'PowerPoint',
+            'presentation (ms powerpoint)' => 'PowerPoint',
+            'spreadsheet (ms excel)' => 'Excel',
+            'ccna1 ccna2' => 'CCNA 1&2',
+            'ccna 1 ccna 2' => 'CCNA 1&2',
+            'web concept i (html)' => 'HTML',
+            'web concept 1 (html)' => 'HTML',
+            'workstation administration' => 'Workstation',
+            'algorithms & foundation of pro' => 'V.B',
+            'algorithms & foundation of programming' => 'V.B',
+            'database administration' => 'D.B.A',
+            'mobile app development' => 'Mobile App.',
+            'communication & information' => 'Commu.',
+        ];
+
+        return $map[$key] ?? $normalized;
+    }
+
     private function normalizeInlineText(string $text): string
     {
         return trim((string) preg_replace('/\s+/u', ' ', $text));
@@ -2160,7 +2729,9 @@ class ExamWordExportService
         if (!empty($opts['boxFill'])) {
             $pPr .= '<w:shd w:val="clear" w:color="auto" w:fill="' . $this->cleanHex($opts['boxFill'], 'EFF6FF') . '"/>';
         }
-        $pPr .= '<w:bidi/>';
+        $dirOpt = $opts['dir'] ?? 'auto';
+        $pDir = ($dirOpt === 'ltr' || $dirOpt === 'rtl') ? $dirOpt : $this->detectTextDirection($text);
+        $pPr .= $pDir === 'ltr' ? '<w:bidi w:val="0"/>' : '<w:bidi/>';
         $pPr .= '<w:spacing w:before="' . $spaceBefore . '" w:after="' . $spaceAfter . '" w:line="' . $lineVal . '" w:lineRule="' . $lineRule . '"/>';
         $pPr .= '<w:jc w:val="' . $jc . '"/>';
         $pPr .= '</w:pPr>';
@@ -2169,14 +2740,76 @@ class ExamWordExportService
             return '<w:p>' . $pPr . '</w:p>';
         }
 
-        $rPr = '<w:rPr>';
-        $rPr .= '<w:rFonts w:ascii="' . self::FONT . '" w:hAnsi="' . self::FONT . '" w:cs="' . self::FONT . '" w:eastAsia="' . self::FONT . '"/>';
-        $rPr .= '<w:color w:val="' . $color . '"/>';
-        $rPr .= '<w:sz w:val="' . $sizeHalfPt . '"/><w:szCs w:val="' . $sizeHalfPt . '"/>';
-        $rPr .= '<w:rtl/>';
-        $rPr .= '</w:rPr>';
+        $baseRPr = '<w:rFonts w:ascii="' . self::FONT . '" w:hAnsi="' . self::FONT . '" w:cs="' . self::FONT . '" w:eastAsia="' . self::FONT . '"/>'
+            . '<w:color w:val="' . $color . '"/>'
+            . '<w:sz w:val="' . $sizeHalfPt . '"/><w:szCs w:val="' . $sizeHalfPt . '"/>';
 
-        return '<w:p>' . $pPr . '<w:r>' . $rPr . '<w:t xml:space="preserve">' . $this->esc($text) . '</w:t></w:r></w:p>';
+        $runsXml = '';
+        foreach ($this->splitBidiRuns($text, $pDir) as $segment) {
+            $rtlTag = $segment['dir'] === 'ltr' ? '<w:rtl w:val="0"/>' : '<w:rtl/>';
+            $runsXml .= '<w:r><w:rPr>' . $baseRPr . $rtlTag . '</w:rPr><w:t xml:space="preserve">' . $this->esc($segment['text']) . '</w:t></w:r>';
+        }
+
+        return '<w:p>' . $pPr . $runsXml . '</w:p>';
+    }
+
+    private function detectTextDirection(string $text): string
+    {
+        $trimmed = trim($text);
+        if ($trimmed === '') {
+            return 'rtl';
+        }
+        $hasRtl = (bool) preg_match('/[\x{0600}-\x{06FF}\x{0750}-\x{077F}\x{08A0}-\x{08FF}\x{FB50}-\x{FDFF}\x{FE70}-\x{FEFF}]/u', $trimmed);
+        $hasLatin = (bool) preg_match('/[A-Za-z]/u', $trimmed);
+
+        if (!$hasRtl) {
+            return 'ltr';
+        }
+        if (!$hasLatin) {
+            return 'rtl';
+        }
+        if (preg_match('/([A-Za-z]|[\x{0600}-\x{06FF}\x{0750}-\x{077F}\x{08A0}-\x{08FF}\x{FB50}-\x{FDFF}\x{FE70}-\x{FEFF}])/u', $trimmed, $m)) {
+            return preg_match('/[A-Za-z]/', $m[1]) ? 'ltr' : 'rtl';
+        }
+        return 'rtl';
+    }
+
+    /**
+     * Split mixed RTL/LTR strings into explicit directional OOXML runs so
+     * English terms like "C#", "C++", "LAB", "1/12", "3:00" never invert.
+     *
+     * @return array<int, array{text: string, dir: string}>
+     */
+    private function splitBidiRuns(string $text, string $paragraphDir): array
+    {
+        $hasRtl = (bool) preg_match('/[\x{0600}-\x{06FF}\x{0750}-\x{077F}\x{08A0}-\x{08FF}\x{FB50}-\x{FDFF}\x{FE70}-\x{FEFF}]/u', $text);
+        $hasLatin = (bool) preg_match('/[A-Za-z]/u', $text);
+
+        if (!$hasRtl) {
+            return [['text' => $text, 'dir' => 'ltr']];
+        }
+        if (!$hasLatin && !preg_match('/\d+\s*[\/:]\s*\d+/u', $text)) {
+            return [['text' => $text, 'dir' => 'rtl']];
+        }
+
+        $ltrPattern = '/([A-Za-z0-9]+(?:[#+&\/.:_-]+[A-Za-z0-9#+&\/.:_-]*)*[#+\-]*|\b[A-Za-z]+\s*\([A-Za-z0-9#+&\/.:_\s-]+\))/u';
+        $parts = preg_split($ltrPattern, $text, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
+        if (!$parts) {
+            return [['text' => $text, 'dir' => $paragraphDir]];
+        }
+
+        $runs = [];
+        foreach ($parts as $part) {
+            if (preg_match('/[A-Za-z]/u', $part) || preg_match('/^\d+[\/:]\d+$/u', trim($part))) {
+                $runs[] = ['text' => $part, 'dir' => 'ltr'];
+            } elseif (preg_match('/[\x{0600}-\x{06FF}\x{0750}-\x{077F}\x{08A0}-\x{08FF}\x{FB50}-\x{FDFF}\x{FE70}-\x{FEFF}]/u', $part)) {
+                $runs[] = ['text' => $part, 'dir' => 'rtl'];
+            } else {
+                $runs[] = ['text' => $part, 'dir' => $paragraphDir];
+            }
+        }
+
+        return $runs;
     }
 
     private function cellXml(string $innerXml, int $widthTwips, array $opts = []): string

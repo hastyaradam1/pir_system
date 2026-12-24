@@ -103,6 +103,7 @@ class RoomAllocationController extends Controller
                         if ($assignment && $assignment->student) {
                             $studentData = [
                                 'name' => $assignment->student->name,
+                                'serial_number' => $assignment->student->serial_number,
                                 'class_name' => $assignment->student->class->class_name ?? 'N/A',
                                 'class_id' => $assignment->student->class_id,
                                 'group' => $assignment->student->group,
@@ -110,7 +111,6 @@ class RoomAllocationController extends Controller
 
                             if ($detailed) {
                                 $studentData['id'] = $assignment->student->id;
-                                $studentData['serial_number'] = $assignment->student->serial_number;
                             }
                         }
 

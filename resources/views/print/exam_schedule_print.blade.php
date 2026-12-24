@@ -271,7 +271,20 @@
             height: 12px;
             border: 0.75pt solid #475569;
             vertical-align: middle;
-            margin-left: 6px;
+            margin-inline-end: 6px;
+        }
+        .bidi-ltr {
+            direction: ltr;
+            unicode-bidi: isolate;
+            display: inline;
+        }
+        .bidi-rtl {
+            direction: rtl;
+            unicode-bidi: isolate;
+            display: inline;
+        }
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
         }
 
         .print-actions {
@@ -326,15 +339,101 @@
             td.day-cell,
             .notes-box,
             .time-notes-box,
-            .time-swatch {
+            .time-swatch,
+            .practical-title-banner,
+            .practical-navy-cell,
+            .practical-table th,
+            .practical-table td {
                 -webkit-print-color-adjust: exact !important;
                 print-color-adjust: exact !important;
             }
+        }
+
+        /* Practical Grid (عەمەلی وەرزی یەکەم.docx exact format) */
+        .practical-institute-title {
+            text-align: center;
+            color: #2B4C27;
+            font-size: {{ $isWord ? '22pt' : '26pt' }};
+            font-weight: bold;
+            margin: 0 0 6px 0;
+            line-height: 1.25;
+        }
+        .practical-title-banner {
+            background-color: #C5E0B4;
+            color: #111827;
+            text-align: center;
+            font-size: {{ $isWord ? '13.5pt' : '15.5pt' }};
+            font-weight: bold;
+            padding: 6px 12px;
+            margin: 0 0 8px 0;
+            border: 1pt solid #84A972;
+        }
+        table.practical-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            border: 1.5pt solid #1F3864;
+        }
+        table.practical-table th,
+        table.practical-table td {
+            border: 0.75pt solid #475569;
+            text-align: center;
+            vertical-align: middle;
+            padding: 2px 3px;
+            word-wrap: break-word;
+            overflow-wrap: anywhere;
+        }
+        table.practical-table thead th {
+            font-weight: bold;
+            font-size: {{ $isWord ? '11.5pt' : '12.5pt' }};
+            border-bottom: 1.25pt solid #1F3864;
+            padding: 3px 3px;
+            line-height: 1.25;
+            letter-spacing: 0;
+        }
+        table.practical-table thead tr.practical-sub-header th {
+            font-size: {{ $isWord ? '10.5pt' : '11.5pt' }};
+            border-bottom: 1.5pt solid #1F3864;
+            padding: 2px 3px;
+        }
+        .practical-navy-cell {
+            background-color: #1F3864 !important;
+            color: #FFFFFF !important;
+            font-weight: bold;
+        }
+        tr.practical-day-row-1 td {
+            font-weight: bold;
+            line-height: 1.25;
+            letter-spacing: 0;
+        }
+        tr.practical-day-row-2 td {
+            font-weight: bold;
+            color: #111827;
+            font-variant-numeric: tabular-nums;
+        }
+        tr.practical-day-row-3 td {
+            font-weight: bold;
+            color: #1E293B;
+            border-bottom: 1.75pt solid #1F3864 !important;
+            font-variant-numeric: tabular-nums;
+        }
+        .practical-notes-block {
+            margin-top: 8px;
+            text-align: start;
+            color: #DC2626;
+            font-weight: bold;
+            font-size: {{ $isWord ? '11.5pt' : '13pt' }};
+            line-height: 1.5;
+            letter-spacing: 0;
+        }
+        .practical-notes-block p {
+            margin: 2px 0;
         }
     </style>
 </head>
 <body>
     @php
+        $isPracticalGrid = ($data['layout'] ?? '') === 'practical_grid';
         $columns = $data['columns'] ?? [];
         $headerGroups = $data['header_groups'] ?? ['has_sub_header' => false, 'groups' => []];
         $hasSubHeader = $headerGroups['has_sub_header'] ?? false;
@@ -355,6 +454,15 @@
         $examCellFontPt = $isWord
             ? (count($columns) <= 9 ? 11 : (count($columns) <= 12 ? 10 : 9.5))
             : (count($columns) <= 9 ? 12.5 : (count($columns) <= 12 ? 11.5 : 10.5));
+        $practicalColCount = max(1, count($columns));
+        $practicalFontPt = $practicalColCount <= 12 ? 12.5 : ($practicalColCount <= 18 ? 11.0 : 9.8);
+        $practicalSubRowH = max(6, min(14, (int) floor(max(115, 226 - ($nonEmptyNotesCount * 7)) / max(1, $rowCount * 3))));
+        $isLtrText = static function (string $text): bool {
+            $t = trim($text);
+            if ($t === '') return false;
+            $hasRtl = (bool) preg_match('/[\x{0600}-\x{06FF}\x{0750}-\x{077F}\x{08A0}-\x{08FF}\x{FB50}-\x{FDFF}\x{FE70}-\x{FEFF}]/u', $t);
+            return !$hasRtl && (bool) preg_match('/[A-Za-z0-9]/', $t);
+        };
     @endphp
 
     <div id="print-root" class="WordSection1 page-wrapper">
@@ -365,6 +473,119 @@
         </div>
         @endif
 
+        @if($isPracticalGrid)
+            <div class="practical-institute-title">{{ $schedule->institute_name }}</div>
+            <div class="practical-title-banner">{{ $schedule->title }}</div>
+
+            <table class="practical-table" dir="rtl" border="1" cellspacing="0" cellpadding="2">
+                <thead>
+                    <tr>
+                        <th rowspan="2" class="practical-navy-cell" style="width: 6%;">کات و بەروار</th>
+                        @foreach($groups as $group)
+                            @php
+                                $gBg = $group['header_bg'] ?? '#DEEAF6';
+                                $gFg = $group['header_text'] ?? '#111827';
+                            @endphp
+                            <th colspan="{{ max(1, (int) ($group['colspan'] ?? 1)) }}" style="background-color: {{ $gBg }}; color: {{ $gFg }};">
+                                {{ $group['title'] ?? '' }}
+                            </th>
+                        @endforeach
+                    </tr>
+                    <tr class="practical-sub-header">
+                        @foreach($groups as $group)
+                            @foreach($group['columns'] ?? [] as $subCol)
+                                @php
+                                    $scBg = $subCol['header_bg'] ?? $subCol['bg_color'] ?? '#DEEAF6';
+                                    $scFg = $subCol['header_text'] ?? '#111827';
+                                    $scLabel = (string) ($subCol['sub_label'] ?? $subCol['group'] ?? '');
+                                @endphp
+                                <th style="background-color: {{ $scBg }}; color: {{ $scFg }};" @if($isLtrText($scLabel)) dir="ltr" @endif>
+                                    @if($isLtrText($scLabel))
+                                        <span class="bidi-ltr" dir="ltr">{{ $scLabel }}</span>
+                                    @else
+                                        {{ $scLabel }}
+                                    @endif
+                                </th>
+                            @endforeach
+                        @endforeach
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($rows as $row)
+                        @php
+                            $pShortDate = !empty($row['date'])
+                                ? \Carbon\Carbon::parse($row['date'])->format('j/n')
+                                : ($row['formatted_date'] ?? '');
+                            $pDayName = (string) ($row['day_name'] ?? '');
+                        @endphp
+                        <tr class="practical-day-row-1" style="height: {{ $practicalSubRowH + 2 }}mm;">
+                            <td class="practical-navy-cell tabular-nums" style="font-size: {{ max(9.5, $practicalFontPt) }}pt;" dir="rtl">
+                                <div dir="ltr" style="direction: ltr; unicode-bidi: isolate; line-height: 1.15;">{{ $pShortDate }}</div>
+                                <div dir="rtl" style="direction: rtl; unicode-bidi: isolate; line-height: 1.2;">{{ $pDayName }}</div>
+                            </td>
+                            @foreach($columns as $col)
+                                @php
+                                    $cKey = (string) ($col['col_key'] ?? ($col['grade_id'] . '_' . ($col['group'] ?? 'A')));
+                                    $cell = $row['cells'][$cKey] ?? null;
+                                    $rawSubName = (string) ($cell['subject_name'] ?? ($cell['subjects'][0]['name'] ?? ''));
+                                    $subName = \App\Services\ExamWordExportService::practicalSubjectShortName($rawSubName);
+                                    $bg = $col['bg_color'] ?? '#FFFFFF';
+                                    $subIsLtr = $isLtrText($subName);
+                                @endphp
+                                <td style="background-color: {{ $bg }}; font-size: {{ $practicalFontPt }}pt;" @if($subIsLtr) dir="ltr" @endif>
+                                    @if($subName !== '')
+                                        <span class="{{ $subIsLtr ? 'bidi-ltr' : 'bidi-rtl' }}" dir="{{ $subIsLtr ? 'ltr' : 'rtl' }}">{{ $subName }}</span>
+                                    @endif
+                                </td>
+                            @endforeach
+                        </tr>
+                        <tr class="practical-day-row-2" style="height: {{ $practicalSubRowH }}mm;">
+                            <td class="practical-navy-cell" style="font-size: {{ max(9.5, $practicalFontPt) }}pt;" dir="rtl">کات</td>
+                            @foreach($columns as $col)
+                                @php
+                                    $cKey = (string) ($col['col_key'] ?? ($col['grade_id'] . '_' . ($col['group'] ?? 'A')));
+                                    $cell = $row['cells'][$cKey] ?? null;
+                                    $timeVal = $cell['time'] ?? '';
+                                    $bg = $col['bg_color'] ?? '#FFFFFF';
+                                @endphp
+                                <td style="background-color: {{ $bg }}; font-size: {{ $practicalFontPt }}pt;" dir="ltr">
+                                    <span class="bidi-ltr tabular-nums" dir="ltr">{{ $timeVal }}</span>
+                                </td>
+                            @endforeach
+                        </tr>
+                        <tr class="practical-day-row-3" style="height: {{ $practicalSubRowH }}mm;">
+                            <td class="practical-navy-cell" style="font-size: {{ max(9.0, $practicalFontPt - 0.5) }}pt;" dir="rtl">
+                                <span class="bidi-ltr" dir="ltr">LAB</span>
+                                &nbsp;
+                                <span class="bidi-rtl" dir="rtl">تاقیگە</span>
+                            </td>
+                            @foreach($columns as $col)
+                                @php
+                                    $cKey = (string) ($col['col_key'] ?? ($col['grade_id'] . '_' . ($col['group'] ?? 'A')));
+                                    $cell = $row['cells'][$cKey] ?? null;
+                                    $labVal = $cell['lab'] ?? '';
+                                    $bg = $col['bg_color'] ?? '#FFFFFF';
+                                @endphp
+                                <td style="background-color: {{ $bg }}; font-size: {{ $practicalFontPt }}pt;" dir="ltr">
+                                    <span class="bidi-ltr tabular-nums" dir="ltr">{{ $labVal }}</span>
+                                </td>
+                            @endforeach
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+
+            @if($nonEmptyNotesCount > 0)
+            <div class="practical-notes-block">
+                <p>تێبینی/</p>
+                @foreach($notes as $note)
+                    @if(trim((string) $note) !== '')
+                        <p>{{ $note }}</p>
+                    @endif
+                @endforeach
+            </div>
+            @endif
+        @else
         <table class="header-table" dir="rtl">
             <tr>
                 @if(!$isWord)
@@ -434,10 +655,12 @@
                         @endphp
                         <td class="subject-cell" style="height: {{ $examRowHeightMm }}mm; font-size: {{ $examCellFontPt }}pt; {{ $cellBgStyle }}">
                             @if(count($subs) === 1)
-                                <div class="single-subject">{{ $subs[0]['name'] }}</div>
+                                @php $sName = (string) ($subs[0]['name'] ?? ''); $sIsLtr = $isLtrText($sName); @endphp
+                                <div class="single-subject {{ $sIsLtr ? 'bidi-ltr' : '' }}" @if($sIsLtr) dir="ltr" @endif>{{ $sName }}</div>
                             @elseif(count($subs) > 1)
                                 @foreach($subs as $sIdx => $sub)
-                                    <div class="{{ $sIdx === 0 ? 'paired-top' : 'paired-bottom' }}">{{ $sub['name'] }}</div>
+                                    @php $sName = (string) ($sub['name'] ?? ''); $sIsLtr = $isLtrText($sName); @endphp
+                                    <div class="{{ $sIdx === 0 ? 'paired-top' : 'paired-bottom' }} {{ $sIsLtr ? 'bidi-ltr' : '' }}" @if($sIsLtr) dir="ltr" @endif>{{ $sName }}</div>
                                 @endforeach
                             @else
                                 &nbsp;
@@ -481,14 +704,15 @@
             </tr>
         </table>
         @endif
+        @endif
     </div>
 
     @if(!$isWord)
-    <div id="a3-height-probe" style="position: fixed; top: 0; left: 0; width: 1px; height: 280mm; visibility: hidden; pointer-events: none;"></div>
+    <div id="a3-page-probe" style="position: fixed; top: 0; left: 0; width: 406mm; height: 282mm; visibility: hidden; pointer-events: none;"></div>
     <script>
         (function () {
             var root = document.getElementById('print-root');
-            var probe = document.getElementById('a3-height-probe');
+            var probe = document.getElementById('a3-page-probe');
 
             function fitToSinglePage() {
                 if (!root || !probe) return;
@@ -498,14 +722,20 @@
                 var prevDisplay = actions ? actions.style.display : '';
                 if (actions) actions.style.display = 'none';
 
-                var maxHeight = probe.getBoundingClientRect().height || 1058;
+                var rect = probe.getBoundingClientRect();
+                var maxHeight = rect.height || 1065;
+                var maxWidth = rect.width || 1534;
                 var contentHeight = root.scrollHeight;
+                var contentWidth = root.scrollWidth;
 
                 if (actions) actions.style.display = prevDisplay;
 
-                if (contentHeight > maxHeight) {
-                    var scale = Math.max(0.55, Math.min(1, (maxHeight / contentHeight) * 0.985));
-                    root.style.zoom = String(scale);
+                var scaleH = contentHeight > maxHeight ? (maxHeight / contentHeight) : 1;
+                var scaleW = contentWidth > maxWidth ? (maxWidth / contentWidth) : 1;
+                var scale = Math.min(scaleH, scaleW);
+
+                if (scale < 1) {
+                    root.style.zoom = String(Math.max(0.55, scale * 0.985));
                 }
             }
 

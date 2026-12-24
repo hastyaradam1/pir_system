@@ -348,7 +348,7 @@
             <div class="log-page log-cover-page" style="display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; width: 100%; min-height: 186mm; padding: 5mm 10mm; background-color: #ffffff; border: 2pt solid #1e3a5f; border-radius: 4px; outline: 1pt solid #94a3b8; outline-offset: -3mm;">
                 <img src="{{ asset('images/logo/images.png') }}" alt="Logo" style="width: 280px; height: 280px; object-fit: contain; margin: 0 auto 8px auto;" />
                 <div style="width: 72%; margin: 0 auto 3px auto; background-color: #d6e2f0; color: #1e3a5f; font-size: 14.5pt; padding: 4px 12px; border: 0.75pt solid #cbd5e1;">{{ $schedule->institute_name }}</div>
-                <div style="width: 72%; margin: 0 auto 3px auto; background-color: #dff0d8; color: #3a6b2a; font-size: 14.5pt; padding: 4px 12px; border: 0.75pt solid #cbd5e1;">تاقیـکـردنــەوەی تیۆری نیوەی وەرزی یەکەم</div>
+                <div style="width: 72%; margin: 0 auto 3px auto; background-color: #dff0d8; color: #3a6b2a; font-size: 14.5pt; padding: 4px 12px; border: 0.75pt solid #cbd5e1;">تاقیـکـردنــەوەی {{ $schedule->examTypeLabel() }} نیوەی وەرزی یەکەم</div>
                 @if($coverYear !== '')
                 <div style="width: 72%; margin: 0 auto 3px auto; background-color: #fff2cc; color: #7a5612; font-size: 14.5pt; padding: 4px 12px; border: 0.75pt solid #cbd5e1;">{{ $coverYear }}</div>
                 @endif

@@ -28,4 +28,20 @@ class ExamSchedule extends Model
     {
         return $this->belongsTo(User::class, 'created_by');
     }
+
+    public function examType(): string
+    {
+        $type = $this->config['exam_type'] ?? $this->schedule_data['exam_type'] ?? 'theory';
+        return $type === 'practical' ? 'practical' : 'theory';
+    }
+
+    public function isPractical(): bool
+    {
+        return $this->examType() === 'practical';
+    }
+
+    public function examTypeLabel(): string
+    {
+        return $this->isPractical() ? 'پراکتیکی' : 'تیۆری';
+    }
 }

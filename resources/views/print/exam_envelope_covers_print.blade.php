@@ -314,6 +314,7 @@
     <script>
         const envelopePages = @json($pages);
         const instituteName = @json($schedule->institute_name);
+        const examTypeTitle = @json('تاقیکردنەوەی ' . $schedule->examTypeLabel());
         const yearDisplay = @json($yearDisplay);
         const wordBaseUrl = @json(route('exam-schedule.envelope-covers.word', $schedule->id));
 
@@ -339,7 +340,7 @@
             const header = el('header', 'header');
             header.append(
                 el('p', 'institute-line', instituteName),
-                el('p', 'title', 'تاقیکردنەوەی تیۆری'),
+                el('p', 'title', examTypeTitle),
                 el('p', 'subtitle', 'نیوەی وەرزی یەکەم')
             );
             content.append(header);
