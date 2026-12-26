@@ -515,6 +515,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/student-badges/{student}/photo-file', [StudentBadgeController::class, 'showPhoto'])
         ->name('student-badges.photo.show');
     Route::get('/exam-papers/media/{subject}/{filename}', [ExamPaperController::class, 'showImage'])
+        ->middleware('role:SuperAdmin|Admin|Teacher')
         ->name('exam-papers.media.show');
 });
 

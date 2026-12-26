@@ -353,30 +353,52 @@ class ExamPaperController extends Controller
 
     public function showImage(int $subject, string $filename)
     {
+        $user = Auth::user();
+        if (! $user) {
+            abort(403);
+        }
+
+        if (! $user->hasAnyRole(['SuperAdmin', 'Admin'])) {
+            if (! $user->hasRole('Teacher')) {
+                abort(403);
+            }
+
+            $teacher = $user->teacher;
+            $subjectModel = Subject::withoutGlobalScopes()->find($subject);
+
+            if (! $teacher || ! $subjectModel || (int) $subjectModel->teacher_id !== (int) $teacher->id) {
+                abort(403);
+            }
+        }
+
         $safeFilename = basename($filename);
-        if ($safeFilename === '' || $safeFilename !== $filename) {
+        $ext = strtolower(pathinfo($safeFilename, PATHINFO_EXTENSION));
+        if (
+            $safeFilename === ''
+            || $safeFilename !== $filename
+            || str_contains($safeFilename, '..')
+            || ! in_array($ext, ['png', 'jpg', 'jpeg', 'webp', 'gif'], true)
+        ) {
             abort(404);
         }
 
         $relativePath = 'exam_papers/subject_' . $subject . '/' . $safeFilename;
+        $headers = [
+            'Cache-Control' => 'private, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ];
 
         if (Storage::disk('local')->exists($relativePath)) {
-            return response()->file(Storage::disk('local')->path($relativePath), [
-                'Cache-Control' => 'private, max-age=86400',
-            ]);
+            return response()->file(Storage::disk('local')->path($relativePath), $headers);
         }
 
         if (Storage::disk('public')->exists($relativePath)) {
-            return response()->file(Storage::disk('public')->path($relativePath), [
-                'Cache-Control' => 'private, max-age=86400',
-            ]);
+            return response()->file(Storage::disk('public')->path($relativePath), $headers);
         }
 
         $legacyPublicPath = public_path('uploads/' . $relativePath);
         if (is_file($legacyPublicPath)) {
-            return response()->file($legacyPublicPath, [
-                'Cache-Control' => 'private, max-age=86400',
-            ]);
+            return response()->file($legacyPublicPath, $headers);
         }
 
         abort(404);
